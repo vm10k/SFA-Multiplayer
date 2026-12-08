@@ -185,6 +185,8 @@ Copying auxiliary animation files (misc-sprites.png, trail-sprites.png, projecti
 Auto-cropping a 128×128 select portrait from stance-0 if no nc_[char].png was supplied.
 Patching engine definitions: values.js (unique Character Enum ID), user.js (character controller mappings), init.js (VS COM & Online character select rosters), and index.html (script tags).
 
+
+  ```
 ## 📸 In-Game Screenshots
 
 <div align="center">
