@@ -119,6 +119,71 @@ You can build and submit custom characters directly through the [SFA Web Studio]
    </div>
 
 ---
+## 🛠️ Character Creator Studio (NEW)
+# SFA Custom Fighter Engine & Tooling
+
+A complete toolchain for slicing, animating, and injecting custom fighting game characters into the Street Fighter Alpha Web engine using the **Albert Wesker universal moveset**.
+
+---
+
+## 🛠️ Tooling Overview
+
+| Tool | File | Purpose |
+| :--- | :--- | :--- |
+| **Hero Studio** | `index.html` | Browser-based visual spritesheet slicer, chroma-key remover, hitbox editor, and real-time combat arena test bench. |
+| **Hero Importer** | `hero import.bat` | One-click automated Windows batch/PowerShell installer that hooks new characters into the game engine source files. |
+
+---
+
+## 🚀 Quick Start: Adding a New Fighter
+
+### Step 1: Slice & Export via Hero Studio
+1. Open `index.html` (Hero Studio) in any modern desktop browser (Chrome/Edge recommended).
+2. Enter your unique, lowercase **Character ID** in the header input box (e.g., `tyrant`, `hunk`, `joker`).
+3. Click **📁 Upload Sheet PNG** and choose your raw spritesheet image.
+4. If your spritesheet has a solid background (green, cyan, blue, magenta, etc.):
+   - Ensure **Strip Background (Transparent)** is checked.
+   - Use **🎯 Eyedropper** or **Auto-Sample** to target the background color.
+   - Adjust the **Tolerance** slider so the character's clothing and highlights remain fully intact.
+5. Click **🔍 Auto-Detect** followed by **⚡ Smart Auto-Map** to map all slices to the standard Wesker moveset.
+6. Switch to the **Interactive Arena Test** tab to test movement, jumping, hitboxes, and attacks against the test dummy.
+7. Click **Generate & Export JS** in the top-right corner, then click **⬇️ Download All 3 Files**:
+   - `player-[char]-spritedata.js`
+   - `player-[char].js`
+   - `[char]-sprites.png`
+
+---
+
+### Step 1: Organize Your Drop Folder
+Place your downloaded files into a folder named after your character next to `hero import.bat`:
+
+```text
+📁 SFA_Root/
+├── 📄 hero import.bat
+├── 📄 herostudio.html
+├── 📁 SFA/                     <-- Core game engine files
+└── 📁 HUNK/                    <-- Your custom fighter folder
+    ├── 📄 player-hunk.js
+    ├── 📄 player-hunk-spritedata.js
+    ├── 🖼️ sprites.png          (or hunk-sprites.png)
+    └── 🖼️ nc_hunk.png          (optional custom 128x128 portrait)
+
+Step 2: Run the Auto-Importer
+Double-click hero import.bat.
+The script will scan the directory and list all detected character folders:
+Text
+Found character folder(s):
+  [1] hunk           (from .\HUNK\)    [NEW]
+  [2] tyrant         (from .\tyrant\)  [In game - will update & repair]
+  [A] Import/Update ALL folders above
+Type the number of the fighter you want to install, or press Enter / type A to process everything.
+The importer automatically handles:
+Copying scripts to SFA/script/.
+Creating sprite directories (SFA/images/misc/[char]/ & [char]2/).
+Removing leftover solid background pixels to enforce alpha transparency.
+Copying auxiliary animation files (misc-sprites.png, trail-sprites.png, projectiles.png, audio hooks).
+Auto-cropping a 128×128 select portrait from stance-0 if no nc_[char].png was supplied.
+Patching engine definitions: values.js (unique Character Enum ID), user.js (character controller mappings), init.js (VS COM & Online character select rosters), and index.html (script tags).
 
 ## 📸 In-Game Screenshots
 
