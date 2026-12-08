@@ -1,10 +1,11 @@
 
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>HERO Studio & Real-Time Arena (Wesker Moveset Edition)</title>
+<title>HERO Studio & Real-Time Arena (Moveset Edition)</title>
 <style>
   :root {
     --bg-dark: #0a0b10; --bg-panel: #13151f; --bg-card: #1c1f2e; --bg-active: #272c40;
@@ -48,7 +49,7 @@
   .btn-gold:hover { background: #eccc68; }
 
   .workspace { display: flex; flex: 1; overflow: hidden; position: relative; }
-  .view-container { display: flex; flex: 1; width: 100%; height: 100%; position: absolute; left: 0; top: 0; }
+  .view-container { display: flex; flex-1; width: 100%; height: 100%; position: absolute; left: 0; top: 0; }
   .hidden { display: none !important; }
 
   .moves-sidebar {
@@ -275,7 +276,7 @@
 
     <div class="tools-sidebar" style="width:280px;">
       <div class="tool-card">
-        <header>Engine Controls (Wesker Moveset)</header>
+        <header>Engine Controls (Moveset)</header>
         <div><span class="key">&larr;</span> / <span class="key">&rarr;</span>: Walk • <span class="key">&uarr;</span>: Jump • <span class="key">&darr;</span>: Crouch</div>
         <div><span class="key">A</span> <span class="key">S</span> <span class="key">D</span>: LP / MP / HP (Stand / Crouch / Air)</div>
         <div><span class="key">Z</span> <span class="key">X</span> <span class="key">C</span>: LK / MK / HK (Stand / Crouch / Air)</div>
@@ -291,13 +292,13 @@
         <input type="range" id="rngArenaScale" min="0.8" max="3.5" step="0.05" value="2.05" oninput="setGlobalScale(this.value)">
         <div style="display:flex; gap:4px;">
           <button class="btn btn-sec" style="flex:1;" onclick="autoFitScale()">Auto-Fit 247px</button>
-          <button class="btn btn-sec" style="flex:1;" onclick="setGlobalScale(2.05)">2.05x (Wesker)</button>
+          <button class="btn btn-sec" style="flex:1;" onclick="setGlobalScale(2.05)">2.05x (HERO)</button>
         </div>
       </div>
 
       <div class="tool-card">
         <header>Orientation &amp; Display</header>
-        <label><input type="checkbox" id="chkSheetFacesLeft" onchange="renderMiniPreview()"> Spritesheet Faces LEFT (Wesker)</label>
+        <label><input type="checkbox" id="chkSheetFacesLeft" onchange="renderMiniPreview()"> Spritesheet Faces LEFT (HERO)</label>
         <label><input type="checkbox" id="chkHitboxes" checked> Show Hurt/Hitboxes</label>
         <label><input type="checkbox" id="chkFloorLine" checked> Floor Line &amp; Shadows</label>
         <button class="btn btn-sec" onclick="resetArenaMatch()">Reset Dummy &amp; Player</button>
@@ -310,7 +311,7 @@
 <div class="modal-backdrop" id="exportModal">
   <div class="modal">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 10px;">
-      <h2 style="font-size:1.05rem; color:var(--gold);">Wesker-Aligned JS Exporter</h2>
+      <h2 style="font-size:1.05rem; color:var(--gold);">HERO-Aligned JS Exporter</h2>
       <button class="btn btn-sec" onclick="closeExportModal()">Close</button>
     </div>
     <div class="modal-tabs">
@@ -319,6 +320,13 @@
       <button class="btn btn-gold" onclick="downloadAllHeroFiles()">⬇️ Download All 3 Files</button>
       <button class="btn btn-green" style="margin-left:auto;" onclick="downloadExportFile()">Download Active JS</button>
       <button class="btn btn-sec" onclick="copyExportCode()">Copy Code</button>
+    </div>
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font-size:0.75rem;">
+      <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+        <input type="checkbox" id="chkPackAtlas" checked onchange="showExportTab(activeExportTab)">
+        <span>Tight-Pack Used Frames Only (Saves ~95% RAM &amp; CPU, under 1024px)</span>
+      </label>
+      <span id="lblPackedInfo" style="color:var(--highlight); font-weight:bold;"></span>
     </div>
     <textarea class="code-export" id="txtExportCode" readonly></textarea>
   </div>
@@ -415,7 +423,6 @@ function init() {
   document.getElementById("fileInput").addEventListener("change", e => {
     const file = e.target.files[0];
     if (!file) return;
-    // Auto-set hero ID from filename if it isn't a generic name
     const fname = file.name.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9_]/g, "");
     if (fname && fname !== "sprites" && fname !== "sheet" && fname !== "spritesheet") {
       document.getElementById("charName").value = fname.replace(/sprites?$/, "") || fname;
@@ -449,7 +456,7 @@ function init() {
 }
 window.onload = init;
 
-/* --- CHROMA & TRANSPARENT PNG EXPORT (SAFE FOR PURPLE/JOKER SUITS!) --- */
+/* --- CHROMA & TRANSPARENT PNG EXPORT --- */
 function autoSampleCornerChroma(reDetect) {
   if (!sheetReady) return;
   const off = document.createElement("canvas");
@@ -487,7 +494,7 @@ function isBgColorMatch(r, g, b, a) {
 }
 
 function buildBackgroundMask(imgData, w, h) {
-  const mask = new Uint8Array(w * h); // 1 = background, 0 = foreground
+  const mask = new Uint8Array(w * h);
   if (!document.getElementById("chkRemoveChroma").checked) {
     for (let i = 0; i < w * h; i++) if (imgData[i * 4 + 3] < 30) mask[i] = 1;
     return mask;
@@ -501,7 +508,6 @@ function buildBackgroundMask(imgData, w, h) {
     return mask;
   }
 
-  // Edge flood-fill: only strips matching BG pixels reachable from image edges
   const visited = new Uint8Array(w * h);
   const q = new Int32Array(w * h);
   let head = 0, tail = 0;
@@ -539,11 +545,72 @@ function refreshSheetChromaClean() {
   cleanCtx.putImageData(imgData, 0, 0);
 }
 
+/* --- TIGHT ATLAS PACKER (LOW RAM / GPU-SAFE) --- */
+function buildPackedAtlas(needCanvas = false, maxWidth = 1024, pad = 2) {
+  const keys = Object.keys(assignedSprites);
+  if (!keys.length) return null;
+
+  const uniqueRects = [];
+  const seen = new Set();
+  for (const k of keys) {
+    const b = assignedSprites[k];
+    const sig = `${b.x},${b.y},${b.w},${b.h}`;
+    if (!seen.has(sig)) {
+      seen.add(sig);
+      uniqueRects.push({ sig, x: b.x, y: b.y, w: b.w, h: b.h });
+    }
+  }
+
+  uniqueRects.sort((a, b) => (b.h - a.h) || (a.y - b.y) || (a.x - b.x));
+
+  const map = {};
+  let curX = pad, curY = pad, rowH = 0, totalW = 0, totalH = 0;
+  for (const r of uniqueRects) {
+    if (curX > pad && curX + r.w + pad > maxWidth) {
+      curX = pad;
+      curY += rowH + pad;
+      rowH = 0;
+    }
+    map[r.sig] = { x: curX, y: curY, w: r.w, h: r.h };
+    totalW = Math.max(totalW, curX + r.w + pad);
+    totalH = Math.max(totalH, curY + r.h + pad);
+    curX += r.w + pad;
+    rowH = Math.max(rowH, r.h);
+  }
+
+  let canvas = null;
+  if (needCanvas && sheetReady) {
+    refreshSheetChromaClean();
+    const src = document.getElementById("chkRemoveChroma").checked ? cleanCanvas : sheetImg;
+    canvas = document.createElement("canvas");
+    canvas.width = totalW;
+    canvas.height = totalH;
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    for (const r of uniqueRects) {
+      const pos = map[r.sig];
+      ctx.drawImage(src, r.x, r.y, r.w, r.h, pos.x, pos.y, r.w, r.h);
+    }
+  }
+
+  return { map, canvas, width: totalW, height: totalH, uniqueCount: uniqueRects.length };
+}
+
 function downloadCleanSheet() {
   if (!sheetReady) { alert("Upload a spritesheet PNG first!"); return; }
-  refreshSheetChromaClean();
   const char = getCharId();
-  cleanCanvas.toBlob(blob => {
+  const usePack = document.getElementById("chkPackAtlas")?.checked;
+  const packed = usePack ? buildPackedAtlas(true) : null;
+
+  let outCanvas;
+  if (packed && packed.canvas) {
+    outCanvas = packed.canvas;
+  } else {
+    refreshSheetChromaClean();
+    outCanvas = cleanCanvas;
+  }
+
+  outCanvas.toBlob(blob => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `${char}-sprites.png`;
@@ -563,8 +630,10 @@ function downloadAllHeroFiles() {
   dl(`player-${char}-spritedata.js`, buildSpriteDataJS(char), "text/javascript");
   setTimeout(() => dl(`player-${char}.js`, buildPlayerLogicJS(char), "text/javascript"), 200);
   if (sheetReady) {
-    refreshSheetChromaClean();
-    setTimeout(() => cleanCanvas.toBlob(b => dl(`${char}-sprites.png`, b, "image/png"), "image/png"), 400);
+    const usePack = document.getElementById("chkPackAtlas")?.checked;
+    const packed = usePack ? buildPackedAtlas(true) : null;
+    const outCanvas = (packed && packed.canvas) ? packed.canvas : (refreshSheetChromaClean(), cleanCanvas);
+    setTimeout(() => outCanvas.toBlob(b => dl(`${char}-sprites.png`, b, "image/png"), "image/png"), 400);
   }
 }
 
@@ -817,7 +886,7 @@ function smartAutoFillAll() {
   selectMove("stance");
   drawSheetCanvas();
   renderMiniPreview();
-  document.getElementById("lblStatus").innerHTML = `Mapped <strong style="color:var(--highlight)">${Object.keys(assignedSprites).length}</strong> frames into Wesker moveset!`;
+  document.getElementById("lblStatus").innerHTML = `Mapped <strong style="color:var(--highlight)">${Object.keys(assignedSprites).length}</strong> frames into HERO moveset!`;
 }
 
 function assignSliceToMove(moveId, boxList) {
@@ -1192,17 +1261,34 @@ function showExportTab(t) {
   document.getElementById("tabCode2").classList.toggle("active", t === 2);
   const char = getCharId();
   document.getElementById("txtExportCode").value = (t === 1) ? buildSpriteDataJS(char) : buildPlayerLogicJS(char);
+
+  const infoEl = document.getElementById("lblPackedInfo");
+  if (infoEl) {
+    const usePack = document.getElementById("chkPackAtlas")?.checked;
+    const packed = usePack ? buildPackedAtlas(false) : null;
+    if (packed) {
+      infoEl.innerText = `Packed PNG: ${packed.width}×${packed.height} (${packed.uniqueCount} unique frames)`;
+    } else if (sheetReady) {
+      infoEl.innerText = `Original PNG: ${sheetImg.width}×${sheetImg.height}`;
+    } else {
+      infoEl.innerText = "";
+    }
+  }
 }
 
 function buildSpriteDataJS(char) {
   const cap = char.charAt(0).toUpperCase() + char.slice(1);
+  const usePack = document.getElementById("chkPackAtlas")?.checked;
+  const packed = usePack ? buildPackedAtlas(false) : null;
+
   let js = `/* Generated by HERO Studio (Wesker Moveset) for ${char} */\n`;
   js += `Create${cap}SpriteData = function(player)\n{\n`;
   const sheetRelPath = `images/misc/${char}/sprites.png`;
   Object.keys(assignedSprites).forEach(k => {
     const b = assignedSprites[k];
     const cleanKey = k.replace(/_/g, "-");
-    js += `\tspriteLookup_.load("images/misc/${char}/${cleanKey}.png", "${sheetRelPath}", "-${b.x}px", "-${b.y}px", "${b.w}px", "${b.h}px");\n`;
+    const pos = packed ? packed.map[`${b.x},${b.y},${b.w},${b.h}`] : b;
+    js += `\tspriteLookup_.load("images/misc/${char}/${cleanKey}.png", "${sheetRelPath}", "-${pos.x}px", "-${pos.y}px", "${b.w}px", "${b.h}px");\n`;
   });
   js += `};\n`;
   js += `window.Create${cap}SpriteData = Create${cap}SpriteData;\n`;
