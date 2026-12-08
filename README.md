@@ -119,7 +119,7 @@ You can build and submit custom characters directly through the [SFA Web Studio]
    </div>
 
 ---
-## 🛠️ Character Creator Studio (NEW)
+## 🛠️ Character Creator Studio ***(NEW)***
 # SFA Custom Fighter Engine & Tooling
 
 A complete toolchain for slicing, animating, and injecting custom fighting game characters into the Street Fighter Alpha Web engine using the **Albert Wesker universal moveset**.
@@ -130,7 +130,7 @@ A complete toolchain for slicing, animating, and injecting custom fighting game 
 
 | Tool | File | Purpose |
 | :--- | :--- | :--- |
-| **Hero Studio** | `index.html` | Browser-based visual spritesheet slicer, chroma-key remover, hitbox editor, and real-time combat arena test bench. |
+| **Hero Studio** | `herostudio.html` | Browser-based visual spritesheet slicer, chroma-key remover, hitbox editor, and real-time combat arena test bench. |
 | **Hero Importer** | `hero import.bat` | One-click automated Windows batch/PowerShell installer that hooks new characters into the game engine source files. |
 
 ---
@@ -138,7 +138,7 @@ A complete toolchain for slicing, animating, and injecting custom fighting game 
 ## 🚀 Quick Start: Adding a New Fighter
 
 ### Step 1: Slice & Export via Hero Studio
-1. Open `index.html` (Hero Studio) in any modern desktop browser (Chrome/Edge recommended).
+1. Open `herostudio.html` (Hero Studio) in any modern desktop browser (Chrome/Edge recommended).
 2. Enter your unique, lowercase **Character ID** in the header input box (e.g., `tyrant`, `hunk`, `joker`).
 3. Click **📁 Upload Sheet PNG** and choose your raw spritesheet image.
 4. If your spritesheet has a solid background (green, cyan, blue, magenta, etc.):
