@@ -1,0 +1,92 @@
+/* Character Controller for Ken */
+var createKen = function(user)
+{
+    var player = new Player("ken", 101, 247, user);
+    var folder = "images/misc/" + player.Folder;
+    player.DefaultJumpSpeed = 1.2;
+    player.DefaultShadowImageSrc = "136";
+    player.DizzyOffset = { X: -20, Y: 190 };
+    player.Circle.OffsetY = 50;
+    player.StandingClip.Top = 50;
+    player.StandingClip.Back = 20;
+
+    var f = function(name, idx) { return folder + "/x-" + name + "-" + idx + ".png"; };
+
+    // --- STANCE ---
+    var stance = player.addAnimation(MISC_FLAGS.NONE, "stance", 0, ["stance"], 0, false);
+    stance.Flags = ({ Player: PLAYER_FLAGS.ALLOW_CHANGE_DIRECTION | PLAYER_FLAGS.HOLD_ZINDEX, Pose: POSE_FLAGS.STANDING });
+    for (var i = 0; i < 6; i++) {
+        stance.addRepeatingFrame(player, 0, "", f("stance", i), 4, i === 0 ? { Player: PLAYER_FLAGS.MOBILE } : MISC_FLAGS.NONE);
+    }
+
+    // --- CROUCH ---
+    var crouch = player.addAnimation(POSE_FLAGS.STANDING | POSE_FLAGS.WALKING_BACKWARD | POSE_FLAGS.WALKING_FORWARD, "crouch", 0, [BUTTONS.CROUCH], 99, false);
+    crouch.ButtonSequence.push([{ Button: BUTTONS.CROUCH, State: BUTTON_STATE.PRESSED }, { Button: BUTTONS.JUMP, State: BUTTON_STATE.NONE }]);
+    crouch.ButtonCount = 1;
+    crouch.Flags = ({ Player: PLAYER_FLAGS.ALLOW_CHANGE_DIRECTION | PLAYER_FLAGS.HOLD_ZINDEX, Pose: POSE_FLAGS.CROUCHING });
+    crouch.addFrame(player, 0, "", f("crouch", 0), 2, { Player: PLAYER_FLAGS.MOBILE });
+    crouch.addFrame(player, 0, "", f("crouch", 1), 2, { Player: PLAYER_FLAGS.MUST_HOLD_KEY });
+    crouch.addFrame(player, 0, "", f("crouch", 2), 2, { Player: PLAYER_FLAGS.HOLD_FRAME | PLAYER_FLAGS.MOBILE });
+    crouch.addFrame(player, 0, "", f("crouch", 1), 2);
+    crouch.addFrame(player, 0, "", f("crouch", 0), 2);
+
+    // --- WALKING ---
+    var f_walk = player.addAnimation(POSE_FLAGS.STANDING, "f-walk", 0, [BUTTONS.FORWARD], 90, false);
+    f_walk.ButtonSequence.push([{ Button: BUTTONS.BACK, State: BUTTON_STATE.NONE }, { Button: BUTTONS.FORWARD, State: BUTTON_STATE.PRESSED }]);
+    f_walk.ButtonCount = 1;
+    f_walk.Flags = ({ Player: PLAYER_FLAGS.LOOP_IF_KEYDOWN | PLAYER_FLAGS.HOLD_ZINDEX, Pose: POSE_FLAGS.WALKING_FORWARD });
+    for (var i = 0; i < 6; i++) {
+        f_walk.addRepeatingFrame(player, 0, "", f("f-walk", i), 4, i === 0 ? { Player: PLAYER_FLAGS.MOBILE } : { Player: PLAYER_FLAGS.MUST_HOLD_KEY }, MISC_FLAGS.NONE, 4);
+    }
+
+    var b_walk = player.addAnimation(POSE_FLAGS.STANDING, "b-walk", 0, [BUTTONS.BACK], 80, false);
+    b_walk.ButtonSequence.push([{ Button: BUTTONS.FORWARD, State: BUTTON_STATE.NONE }, { Button: BUTTONS.BACK, State: BUTTON_STATE.PRESSED }]);
+    b_walk.ButtonCount = 1;
+    b_walk.Flags = ({ Player: PLAYER_FLAGS.LOOP_IF_KEYDOWN | PLAYER_FLAGS.HOLD_ZINDEX, Pose: POSE_FLAGS.WALKING_BACKWARD });
+    for (var i = 0; i < 6; i++) {
+        b_walk.addRepeatingFrame(player, 0, "", f("b-walk", i), 4, i === 0 ? { Player: PLAYER_FLAGS.MOBILE } : { Player: PLAYER_FLAGS.MUST_HOLD_KEY }, MISC_FLAGS.NONE, -3);
+    }
+
+    // --- JUMPING ---
+    var jump_land = player.addAnimation(MISC_FLAGS.NONE, "jump land", 0, ["jump-land"], 0, false);
+    jump_land.addFrameWithSound(player, 1, "audio/misc/jump-land.zzz", 0, "", f("crouch", 0), 2, { Player: PLAYER_FLAGS.MOBILE });
+
+    var jump = player.addAnimation(POSE_FLAGS.STANDING | POSE_FLAGS.WALKING_FORWARD | POSE_FLAGS.WALKING_BACKWARD, "jump", 0, [BUTTONS.JUMP], 95, false);
+    jump.ButtonSequence.push([{ Button: BUTTONS.JUMP, State: BUTTON_STATE.PRESSED }, { Button: BUTTONS.BACK, State: BUTTON_STATE.NONE }, { Button: BUTTONS.FORWARD, State: BUTTON_STATE.NONE }]);
+    jump.ButtonCount = 1;
+    jump.UseJumpSpeed = true;
+    jump.Vy = 200;
+    jump.addRepeatingFrame(player, 0, "", f("crouch", 0), 4);
+    for (var i = 0; i < 6; i++) {
+        jump.addRepeatingFrame(player, 0, "", f("jump", i), 6, i === 0 ? { Pose: POSE_FLAGS.AIRBORNE } : MISC_FLAGS.NONE);
+    }
+    jump.chain(jump_land);
+
+    // --- STANDING ATTACKS ---
+    var p1 = player.addAnimation(POSE_FLAGS.STANDING | POSE_FLAGS.CROUCHING | POSE_FLAGS.WALKING_FORWARD | POSE_FLAGS.WALKING_BACKWARD | POSE_FLAGS.ALLOW_INTERUPT_1, "light punch", 5, [BUTTONS.LIGHT_PUNCH]);
+    p1.ButtonSequence.push([{ Button: BUTTONS.LIGHT_PUNCH, State: BUTTON_STATE.PRESSED, MaxNbFrames: CONSTANTS.ATTACKBUTTON_FRAMES }]);
+    p1.ButtonCount = 1; p1.Flags = { Pose: POSE_FLAGS.STANDING };
+    p1.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.STANDING, OVERRIDE_FLAGS.HPROJECTILE);
+    p1.addFrame(player, 0, "", f("p1", 0), 2, MISC_FLAGS.NONE, { Player: PLAYER_FLAGS.MOBILE });
+    p1.addFrame(player, 0, "", f("p1", 1), 3, { SwingSound: SWINGSOUND.LP, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.LP }, MISC_FLAGS.NONE, 0, 0, 0, 10, null, 0, 0, ATTACK_FLAGS.LIGHT, [{ state: HIT_FLAGS.LOW, x: 110, y: 193 }, { state: HIT_FLAGS.HIGH, x: 194, y: 193 }], ATTACK_FLAGS.LIGHT, 1, 0, 10);
+    p1.endBlock();
+    p1.addFrame(player, 0, "", f("p1", 0), 3);
+
+    // --- CROUCH ATTACKS ---
+    var crouch_k3 = player.addAnimation(POSE_FLAGS.CROUCHING | POSE_FLAGS.STANDING | POSE_FLAGS.ALLOW_INTERUPT_1, "crouch k3", 5, [BUTTONS.CROUCH | BUTTONS.HARD_KICK], 110);
+    crouch_k3.ButtonSequence.push([{ Button: BUTTONS.CROUCH, State: BUTTON_STATE.PRESSED }, { Button: BUTTONS.HARD_KICK, State: BUTTON_STATE.PRESSED, MaxNbFrames: CONSTANTS.ATTACKBUTTON_FRAMES }]);
+    crouch_k3.ButtonCount = 2; crouch_k3.setHardAttack();
+    crouch_k3.Flags = ({ Pose: POSE_FLAGS.CROUCHING });
+    crouch_k3.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.CROUCHING, OVERRIDE_FLAGS.STANDING);
+    crouch_k3.addFrame(player, 0, "", f("c-k3", 0), 3, MISC_FLAGS.NONE, { Player: PLAYER_FLAGS.MOBILE });
+    crouch_k3.addFrame(player, 0, "232", f("c-k3", 1), 5, { SwingSound: SWINGSOUND.HP, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.HK }, MISC_FLAGS.NONE, 0, 0, 0, 10, null, 0, 0, ATTACK_FLAGS.HARD | ATTACK_FLAGS.HITS_LOW | ATTACK_FLAGS.TRIP, [{ state: HIT_FLAGS.LOW, x: 160, y: 35 }, { state: HIT_FLAGS.HIGH, x: 250, y: 35 }], ATTACK_FLAGS.HARD, 1, 0, 20, 0, CONSTANTS.TRIP_SLIDEFACTOR);
+    crouch_k3.endBlock();
+    crouch_k3.addFrame(player, 0, "", f("c-k3", 2), 4);
+    crouch_k3.chain(crouch, 2);
+
+    player.sortAnimations();
+    return player;
+};
+
+window.createKen = createKen;
+window.createken = createKen;
