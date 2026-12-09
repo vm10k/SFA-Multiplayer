@@ -1,5 +1,3 @@
-
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -49,7 +47,7 @@
   .btn-gold:hover { background: #eccc68; }
 
   .workspace { display: flex; flex: 1; overflow: hidden; position: relative; }
-  .view-container { display: flex; flex-1; width: 100%; height: 100%; position: absolute; left: 0; top: 0; }
+  .view-container { display: flex; flex: 1; width: 100%; height: 100%; position: absolute; left: 0; top: 0; }
   .hidden { display: none !important; }
 
   .moves-sidebar {
@@ -78,15 +76,16 @@
   }
   .canvas-viewport.grabbing { cursor: grabbing !important; }
   .canvas-viewport.draw-mode { cursor: crosshair !important; }
+  .canvas-viewport.erase-mode { cursor: crosshair !important; }
   .canvas-viewport.eyedrop-mode { cursor: cell !important; }
   canvas#sheetCanvas { position: absolute; left: 0; top: 0; image-rendering: pixelated; }
 
   .viewport-top {
-    position: absolute; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; pointer-events: none; z-index: 12;
+    position: absolute; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; pointer-events: none; z-index: 12; flex-wrap: wrap; gap: 6px;
   }
   .pill-bar {
     pointer-events: auto; background: rgba(19, 21, 31, 0.93); border: 1px solid var(--border);
-    border-radius: 6px; padding: 5px 8px; display: flex; gap: 5px; align-items: center; font-size: 0.72rem;
+    border-radius: 6px; padding: 5px 8px; display: flex; gap: 5px; align-items: center; font-size: 0.72rem; flex-wrap: wrap;
   }
   .viewport-hud {
     position: absolute; bottom: 10px; left: 10px; background: rgba(19, 21, 31, 0.93);
@@ -134,7 +133,7 @@
 <header>
   <div class="title-group">
     <span>HERO STUDIO</span>
-    <span class="badge">WESKER MOVESET</span>
+    <span class="badge">MOVESET</span>
     <input type="text" id="charName" class="char-input" value="joker" title="Character ID" oninput="syncCharLabels()">
 
     <input type="file" id="fileInput" accept="image/*" style="display:none;">
@@ -171,10 +170,41 @@
           <button class="btn btn-sec active-tool" id="toolPanBtn" onclick="setCanvasTool('pan')">✋ Pan &amp; Select</button>
           <button class="btn btn-sec" id="toolAssignBtn" onclick="setCanvasTool('assign')">📌 Click-Assign</button>
           <button class="btn btn-sec" id="toolDrawBtn" onclick="setCanvasTool('draw')">✏️ Draw Box</button>
+          <button class="btn btn-sec" id="toolMovePartBtn" onclick="setCanvasTool('movePart')">✂️ Move Part</button>
+          <button class="btn btn-sec" id="toolEraseBtn" onclick="setCanvasTool('erase')">🧹 Erase Draw</button>
           <button class="btn btn-sec" id="btnEyedropper" onclick="setCanvasTool('eyedropper')">🎯 Eyedropper</button>
         </div>
+
+        <div class="pill-bar hidden" id="drawControlsBar">
+          <button class="btn btn-sec active-tool" id="btnDrawSnap" onclick="setDrawBoxMode('snap')">🎯 Snap-Fit Box</button>
+          <button class="btn btn-sec" id="btnDrawRaw" onclick="setDrawBoxMode('raw')">▭ Raw Box</button>
+          <button class="btn btn-sec" id="btnDrawDetect" onclick="setDrawBoxMode('detect')">🔍 Detect Inside</button>
+          <button class="btn btn-sec" id="btnDrawDelete" onclick="setDrawBoxMode('delete')">🗑️ Erase Box</button>
+          <button class="btn btn-sec" onclick="undoBoxAction()" title="Undo box edit (Ctrl+Z)">↩️ Undo</button>
+        </div>
+
+        <div class="pill-bar hidden" id="movePartControlsBar">
+          <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer;">
+            <input type="checkbox" id="chkDuplicatePart"> Copy (Keep Original)
+          </label>
+          <button class="btn btn-green hidden" id="btnCommitPart" onclick="commitFloatingPart()">✓ Stamp (Enter)</button>
+          <button class="btn btn-sec hidden" id="btnCancelPart" onclick="cancelFloatingPart()">✕ Cancel (Esc)</button>
+          <button class="btn btn-sec" onclick="undoErase()" title="Undo (Ctrl+Z)">↩️ Undo</button>
+        </div>
+
+        <div class="pill-bar hidden" id="eraseControlsBar">
+          <button class="btn btn-sec active-tool" id="btnEraseBrush" onclick="setEraseMode('brush')">🖌️ Brush</button>
+          <button class="btn btn-sec" id="btnEraseBox" onclick="setEraseMode('box')">▭ Box</button>
+          <span id="wrapBrushSize" style="display:inline-flex; align-items:center; gap:4px;">
+            Size:<strong id="lblBrushSize" style="color:var(--highlight)">16</strong>
+            <input type="range" id="rngBrushSize" min="2" max="60" value="16" style="width:65px;" oninput="eraseBrushSize=parseInt(this.value); document.getElementById('lblBrushSize').innerText=this.value; drawSheetCanvas();">
+          </span>
+          <button class="btn btn-sec" onclick="undoErase()" title="Undo last erase (Ctrl+Z)">↩️ Undo</button>
+          <button class="btn btn-sec" style="color:var(--accent);" onclick="clearAllErasures()" title="Restore all erased pixels">Reset</button>
+        </div>
+
         <div class="pill-bar" id="lblStatus" style="color:var(--text-muted);">
-          Hold &amp; drag anywhere to move freely • Scroll to zoom
+          Click box to select • Drag inside selected box to move / corners to resize • Drag outside to pan
         </div>
       </div>
 
@@ -371,6 +401,8 @@ const MOVES = [
 
 let sheetCanvas, sctx, sheetViewport, miniCanvas, mctx, stageCanvas, actx;
 let sheetImg = new Image();
+let baseSheetCanvas = document.createElement("canvas");
+let baseSheetCtx = baseSheetCanvas.getContext("2d", { willReadFrequently: true });
 let cleanCanvas = document.createElement("canvas");
 let cleanCtx = cleanCanvas.getContext("2d", { willReadFrequently: true });
 let sheetReady = false;
@@ -378,6 +410,25 @@ let sheetReady = false;
 let customChroma = { r: 0, g: 162, b: 232 };
 let chromaTolerance = 24;
 let canvasTool = "pan";
+
+let drawBoxMode = "snap";
+let boxUndoStack = [];
+let movingBox = false, resizingBox = false, resizeHandle = null;
+let boxDragOrig = null, boxMoveStartWX = 0, boxMoveStartWY = 0;
+
+let floatingPart = null;
+let draggingPart = false, selectingPart = false;
+let partDragOffX = 0, partDragOffY = 0;
+
+let eraseMode = "brush";
+let eraseBrushSize = 16;
+let eraseMask = null;
+let hasAnyErase = false;
+let eraseUndoStack = [];
+let isErasing = false;
+let isEraseBox = false;
+let lastEraseWX = 0, lastEraseWY = 0;
+let hoverWX = null, hoverWY = null;
 
 let assignedSprites = {};
 let detectedBoxes = [];
@@ -433,6 +484,16 @@ function init() {
       sheetImg = new Image();
       sheetImg.onload = () => {
         sheetReady = true;
+        baseSheetCanvas.width = sheetImg.width;
+        baseSheetCanvas.height = sheetImg.height;
+        baseSheetCtx.clearRect(0, 0, sheetImg.width, sheetImg.height);
+        baseSheetCtx.drawImage(sheetImg, 0, 0);
+        eraseMask = new Uint8Array(sheetImg.width * sheetImg.height);
+        hasAnyErase = false;
+        eraseUndoStack = [];
+        boxUndoStack = [];
+        floatingPart = null;
+        updateMovePartUI();
         autoSampleCornerChroma(false);
         refreshSheetChromaClean();
         resetZoom();
@@ -456,14 +517,485 @@ function init() {
 }
 window.onload = init;
 
+function getRenderSourceCanvas() {
+  if (!sheetReady) return sheetImg;
+  return (document.getElementById("chkRemoveChroma").checked || hasAnyErase) ? cleanCanvas : baseSheetCanvas;
+}
+
+/* --- SMALLEST BOX PICKER & HANDLE HELPERS --- */
+function getSmallestBoxAt(wx, wy) {
+  const hits = detectedBoxes.filter(b => wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h);
+  if (!hits.length) return null;
+  return hits.sort((a, b) => (a.w * a.h) - (b.w * b.h))[0];
+}
+
+function getResizeHandleAt(box, wx, wy) {
+  if (!box) return null;
+  const tol = Math.max(6, 10 / zoom);
+  const corners = [
+    { id: "tl", x: box.x, y: box.y },
+    { id: "tr", x: box.x + box.w, y: box.y },
+    { id: "bl", x: box.x, y: box.y + box.h },
+    { id: "br", x: box.x + box.w, y: box.y + box.h }
+  ];
+  for (const c of corners) {
+    if (Math.abs(wx - c.x) <= tol && Math.abs(wy - c.y) <= tol) return c.id;
+  }
+  return null;
+}
+
+function syncAssignedBoxRect(oldRect, newRect) {
+  if (!oldRect || !newRect) return;
+  Object.keys(assignedSprites).forEach(k => {
+    const ab = assignedSprites[k];
+    if (ab.x === oldRect.x && ab.y === oldRect.y && ab.w === oldRect.w && ab.h === oldRect.h) {
+      ab.x = newRect.x; ab.y = newRect.y; ab.w = newRect.w; ab.h = newRect.h;
+    }
+  });
+}
+
+/* --- DRAW BOX TOOL (SNAP-FIT / RAW / DETECT INSIDE / ERASE BOX) --- */
+function setDrawBoxMode(mode) {
+  drawBoxMode = mode;
+  document.getElementById("btnDrawSnap").classList.toggle("active-tool", mode === "snap");
+  document.getElementById("btnDrawRaw").classList.toggle("active-tool", mode === "raw");
+  document.getElementById("btnDrawDetect").classList.toggle("active-tool", mode === "detect");
+  document.getElementById("btnDrawDelete").classList.toggle("active-tool", mode === "delete");
+
+  const msgs = {
+    snap: "Drag loosely around a sprite — box auto-snaps tightly to pixels • Ctrl+Z undo",
+    raw: "Drag to create an exact manual box • Ctrl+Z undo",
+    detect: "Drag around a missed/merged area to detect individual sprites inside",
+    delete: "Click or drag across boxes to delete them • Ctrl+Z undo"
+  };
+  document.getElementById("lblStatus").innerText = msgs[mode] || "";
+  drawSheetCanvas();
+}
+
+function pushBoxUndo() {
+  boxUndoStack.push({
+    boxes: detectedBoxes.map(b => ({ ...b })),
+    assigned: JSON.parse(JSON.stringify(assignedSprites))
+  });
+  if (boxUndoStack.length > 30) boxUndoStack.shift();
+}
+
+function undoBoxAction() {
+  if (!boxUndoStack.length) return;
+  const snap = boxUndoStack.pop();
+  detectedBoxes = snap.boxes;
+  assignedSprites = snap.assigned;
+  selectedBox = null;
+  clusterIntoRowsAndSections([]);
+  document.getElementById("lblBoxCount").innerText = detectedBoxes.length;
+  buildMovesSidebar();
+  drawSheetCanvas();
+  renderMiniPreview();
+  document.getElementById("lblStatus").innerText = "Undid last box change.";
+}
+
+function isSheetPixelFg(imgData, idx, sheetX, sheetY, removeChroma) {
+  if (eraseMask && eraseMask[sheetY * baseSheetCanvas.width + sheetX] === 1) return false;
+  const p = idx * 4;
+  if (imgData[p + 3] < 30) return false;
+  if (removeChroma && isBgColorMatch(imgData[p], imgData[p + 1], imgData[p + 2], imgData[p + 3])) return false;
+  return true;
+}
+
+function tightFitBoxPixels(rx, ry, rw, rh) {
+  if (!sheetReady) return null;
+  const w = baseSheetCanvas.width, h = baseSheetCanvas.height;
+  const x0 = Math.max(0, Math.floor(rx)), y0 = Math.max(0, Math.floor(ry));
+  const x1 = Math.min(w - 1, Math.ceil(rx + rw) - 1), y1 = Math.min(h - 1, Math.ceil(ry + rh) - 1);
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+  if (cw <= 0 || ch <= 0) return null;
+
+  const imgData = baseSheetCtx.getImageData(x0, y0, cw, ch).data;
+  const removeChroma = document.getElementById("chkRemoveChroma").checked;
+
+  let minX = cw, maxX = -1, minY = ch, maxY = -1, count = 0;
+  for (let py = 0; py < ch; py++) {
+    for (let px = 0; px < cw; px++) {
+      const idx = py * cw + px;
+      if (!isSheetPixelFg(imgData, idx, x0 + px, y0 + py, removeChroma)) continue;
+      count++;
+      if (px < minX) minX = px; if (px > maxX) maxX = px;
+      if (py < minY) minY = py; if (py > maxY) maxY = py;
+    }
+  }
+  if (count < 4) return null;
+  return {
+    x: x0 + minX, y: y0 + minY,
+    w: maxX - minX + 1, h: maxY - minY + 1,
+    pxCount: count, redRatio: 0, offX: 0, offY: 0, hit: false, damage: 15
+  };
+}
+
+function detectBoxesInRegion(rx, ry, rw, rh) {
+  if (!sheetReady) return;
+  const w = baseSheetCanvas.width, h = baseSheetCanvas.height;
+  const x0 = Math.max(0, Math.floor(rx)), y0 = Math.max(0, Math.floor(ry));
+  const x1 = Math.min(w - 1, Math.ceil(rx + rw) - 1), y1 = Math.min(h - 1, Math.ceil(ry + rh) - 1);
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+  if (cw < 6 || ch < 6) return;
+
+  pushBoxUndo();
+  const imgData = baseSheetCtx.getImageData(x0, y0, cw, ch).data;
+  const removeChroma = document.getElementById("chkRemoveChroma").checked;
+  const visited = new Uint8Array(cw * ch);
+  const queue = new Int32Array(cw * ch);
+  let newBoxes = [];
+
+  for (let y = 0; y < ch; y++) {
+    for (let x = 0; x < cw; x++) {
+      const start = y * cw + x;
+      if (visited[start] || !isSheetPixelFg(imgData, start, x0 + x, y0 + y, removeChroma)) continue;
+      let minX = x, maxX = x, minY = y, maxY = y, head = 0, tail = 0, pxCount = 0;
+      visited[start] = 1; queue[tail++] = start;
+      while (head < tail) {
+        const idx = queue[head++], cx = idx % cw, cy = (idx / cw) | 0;
+        pxCount++;
+        if (cx < minX) minX = cx; if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy; if (cy > maxY) maxY = cy;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = cy + dy; if (ny < 0 || ny >= ch) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = cx + dx; if (nx < 0 || nx >= cw) continue;
+            const nIdx = ny * cw + nx;
+            if (!visited[nIdx] && isSheetPixelFg(imgData, nIdx, x0 + nx, y0 + ny, removeChroma)) {
+              visited[nIdx] = 1; queue[tail++] = nIdx;
+            }
+          }
+        }
+      }
+      const bw = maxX - minX + 1, bh = maxY - minY + 1;
+      if (pxCount >= 16 && (bw >= 6 || bh >= 6)) {
+        newBoxes.push({ x: x0 + minX, y: y0 + minY, w: bw, h: bh, pxCount, redRatio: 0, offX: 0, offY: 0, hit: false, damage: 15 });
+      }
+    }
+  }
+
+  newBoxes = mergeNearbyLimbs(newBoxes).filter(b => b.w >= 8 && b.h >= 8 && b.pxCount >= 20);
+
+  detectedBoxes = detectedBoxes.filter(b => {
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    return !(cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1);
+  });
+  detectedBoxes.push(...newBoxes);
+  clusterIntoRowsAndSections([]);
+  selectedBox = newBoxes[0] || null;
+  document.getElementById("lblBoxCount").innerText = detectedBoxes.length;
+  document.getElementById("lblStatus").innerHTML = `Detected <strong style="color:var(--highlight)">${newBoxes.length}</strong> box(es) inside selection.`;
+}
+
+function deleteBoxesInRegion(rx, ry, rw, rh) {
+  const isClick = rw < 5 && rh < 5;
+  let toRemove = [];
+  if (isClick) {
+    const hit = getSmallestBoxAt(rx, ry);
+    if (hit) toRemove.push(hit);
+  } else {
+    toRemove = detectedBoxes.filter(b =>
+      b.x < rx + rw && b.x + b.w > rx && b.y < ry + rh && b.y + b.h > ry
+    );
+  }
+  if (!toRemove.length) return;
+  pushBoxUndo();
+  detectedBoxes = detectedBoxes.filter(b => !toRemove.includes(b));
+  Object.keys(assignedSprites).forEach(k => {
+    const ab = assignedSprites[k];
+    if (toRemove.some(rb => rb.x === ab.x && rb.y === ab.y && rb.w === ab.w && rb.h === ab.h)) {
+      delete assignedSprites[k];
+    }
+  });
+  if (selectedBox && toRemove.includes(selectedBox)) selectedBox = null;
+  clusterIntoRowsAndSections([]);
+  document.getElementById("lblBoxCount").innerText = detectedBoxes.length;
+  buildMovesSidebar();
+}
+
+/* --- MOVE SPRITE PART ONTO ANOTHER SPRITE --- */
+function updateMovePartUI() {
+  const active = !!floatingPart;
+  document.getElementById("btnCommitPart")?.classList.toggle("hidden", !active);
+  document.getElementById("btnCancelPart")?.classList.toggle("hidden", !active);
+}
+
+function liftFloatingPart(rx, ry, rw, rh) {
+  if (!sheetReady) return;
+  const w = baseSheetCanvas.width, h = baseSheetCanvas.height;
+  const x0 = Math.max(0, Math.floor(rx)), y0 = Math.max(0, Math.floor(ry));
+  const x1 = Math.min(w - 1, Math.ceil(rx + rw) - 1), y1 = Math.min(h - 1, Math.ceil(ry + rh) - 1);
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+  if (cw < 2 || ch < 2) return;
+
+  const copyMode = document.getElementById("chkDuplicatePart").checked;
+  const removeChroma = document.getElementById("chkRemoveChroma").checked;
+  const srcData = baseSheetCtx.getImageData(x0, y0, cw, ch);
+  const sd = srcData.data;
+
+  let minX = cw, maxX = -1, minY = ch, maxY = -1;
+  const fgMask = new Uint8Array(cw * ch);
+
+  for (let py = 0; py < ch; py++) {
+    for (let px = 0; px < cw; px++) {
+      const idx = py * cw + px;
+      const p = idx * 4;
+      if (eraseMask && eraseMask[(y0 + py) * w + (x0 + px)] === 1) continue;
+      if (sd[p + 3] < 30) continue;
+      if (removeChroma && isBgColorMatch(sd[p], sd[p + 1], sd[p + 2], sd[p + 3])) continue;
+      fgMask[idx] = 1;
+      if (px < minX) minX = px; if (px > maxX) maxX = px;
+      if (py < minY) minY = py; if (py > maxY) maxY = py;
+    }
+  }
+  if (maxX < minX || maxY < minY) {
+    document.getElementById("lblStatus").innerText = "No sprite pixels found in selection.";
+    return;
+  }
+
+  pushEraseUndo();
+
+  const tw = maxX - minX + 1, th = maxY - minY + 1;
+  const partCanvas = document.createElement("canvas");
+  partCanvas.width = tw; partCanvas.height = th;
+  const pctx = partCanvas.getContext("2d");
+  const outImg = pctx.createImageData(tw, th);
+  const od = outImg.data;
+
+  for (let py = minY; py <= maxY; py++) {
+    for (let px = minX; px <= maxX; px++) {
+      const sIdx = py * cw + px;
+      if (!fgMask[sIdx]) continue;
+      const sp = sIdx * 4;
+      const dp = ((py - minY) * tw + (px - minX)) * 4;
+      od[dp] = sd[sp]; od[dp + 1] = sd[sp + 1]; od[dp + 2] = sd[sp + 2]; od[dp + 3] = sd[sp + 3];
+      if (!copyMode) {
+        sd[sp + 3] = 0;
+        if (eraseMask) eraseMask[(y0 + py) * w + (x0 + px)] = 1;
+      }
+    }
+  }
+
+  pctx.putImageData(outImg, 0, 0);
+  if (!copyMode) {
+    hasAnyErase = true;
+    baseSheetCtx.putImageData(srcData, x0, y0);
+    refreshSheetChromaClean();
+  }
+
+  floatingPart = { canvas: partCanvas, x: x0 + minX, y: y0 + minY, w: tw, h: th, origX: x0 + minX, origY: y0 + minY };
+  updateMovePartUI();
+  document.getElementById("lblStatus").innerText = "Drag lifted part onto any sprite (Arrow keys nudge) • Enter or ✓ Stamp";
+  drawSheetCanvas();
+}
+
+function commitFloatingPart() {
+  if (!floatingPart || !sheetReady) return;
+  const dx = Math.round(floatingPart.x), dy = Math.round(floatingPart.y);
+  baseSheetCtx.drawImage(floatingPart.canvas, dx, dy);
+
+  if (eraseMask) {
+    const pw = floatingPart.w, ph = floatingPart.h;
+    const pData = floatingPart.canvas.getContext("2d").getImageData(0, 0, pw, ph).data;
+    const sw = baseSheetCanvas.width, sh = baseSheetCanvas.height;
+    for (let py = 0; py < ph; py++) {
+      const sy = dy + py; if (sy < 0 || sy >= sh) continue;
+      for (let px = 0; px < pw; px++) {
+        const sx = dx + px; if (sx < 0 || sx >= sw) continue;
+        if (pData[(py * pw + px) * 4 + 3] >= 30) eraseMask[sy * sw + sx] = 0;
+      }
+    }
+  }
+
+  floatingPart = null;
+  updateMovePartUI();
+  refreshSheetChromaClean();
+  drawSheetCanvas();
+  renderMiniPreview();
+  document.getElementById("lblStatus").innerText = "Part stamped onto sheet! Run Detect Inside or Auto-Detect to re-box.";
+}
+
+function cancelFloatingPart() {
+  if (!floatingPart) return;
+  undoErase();
+}
+
+/* --- ERASE DRAW TOOL (REMOVE TEXT / UNWANTED PIXELS) --- */
+function setEraseMode(mode) {
+  eraseMode = mode;
+  document.getElementById("btnEraseBrush").classList.toggle("active-tool", mode === "brush");
+  document.getElementById("btnEraseBox").classList.toggle("active-tool", mode === "box");
+  document.getElementById("wrapBrushSize").style.display = (mode === "brush") ? "inline-flex" : "none";
+  document.getElementById("lblStatus").innerHTML = mode === "brush"
+    ? "Drag to erase words/pixels • <strong style='color:var(--gold)'>Space+Drag</strong> to pan • <strong style='color:var(--gold)'>Ctrl+Z</strong> undo"
+    : "Drag rectangle over words to wipe area • <strong style='color:var(--gold)'>Space+Drag</strong> to pan";
+  drawSheetCanvas();
+}
+
+function pushEraseUndo() {
+  if (!eraseMask || !sheetReady) return;
+  eraseUndoStack.push({
+    mask: eraseMask.slice(),
+    hasAny: hasAnyErase,
+    sheetData: baseSheetCtx.getImageData(0, 0, baseSheetCanvas.width, baseSheetCanvas.height),
+    boxes: detectedBoxes.map(b => ({ ...b })),
+    assigned: JSON.parse(JSON.stringify(assignedSprites))
+  });
+  if (eraseUndoStack.length > 15) eraseUndoStack.shift();
+}
+
+function undoErase() {
+  if (!eraseUndoStack.length || !sheetReady) return;
+  floatingPart = null;
+  updateMovePartUI();
+  const snap = eraseUndoStack.pop();
+  eraseMask = snap.mask;
+  hasAnyErase = snap.hasAny;
+  if (snap.sheetData) baseSheetCtx.putImageData(snap.sheetData, 0, 0);
+  detectedBoxes = snap.boxes;
+  assignedSprites = snap.assigned;
+  selectedBox = null;
+  refreshSheetChromaClean();
+  clusterIntoRowsAndSections([]);
+  document.getElementById("lblBoxCount").innerText = detectedBoxes.length;
+  buildMovesSidebar();
+  drawSheetCanvas();
+  renderMiniPreview();
+  document.getElementById("lblStatus").innerText = "Undid last sheet edit.";
+}
+
+function clearAllErasures() {
+  if (!sheetReady || !eraseMask || !hasAnyErase) return;
+  pushEraseUndo();
+  eraseMask.fill(0);
+  hasAnyErase = false;
+  refreshSheetChromaClean();
+  drawSheetCanvas();
+  renderMiniPreview();
+  document.getElementById("lblStatus").innerText = "All erased areas restored.";
+}
+
+function eraseCircleAt(cx, cy, diameter) {
+  if (!sheetReady || !eraseMask) return;
+  const w = baseSheetCanvas.width, h = baseSheetCanvas.height;
+  const r = Math.max(1, diameter / 2);
+  const rSq = r * r;
+  const x0 = Math.max(0, Math.floor(cx - r));
+  const x1 = Math.min(w - 1, Math.ceil(cx + r));
+  const y0 = Math.max(0, Math.floor(cy - r));
+  const y1 = Math.min(h - 1, Math.ceil(cy + r));
+  const rw = x1 - x0 + 1, rh = y1 - y0 + 1;
+  if (rw <= 0 || rh <= 0) return;
+
+  const patch = cleanCtx.getImageData(x0, y0, rw, rh);
+  const d = patch.data;
+  for (let py = y0; py <= y1; py++) {
+    const dy = py + 0.5 - cy;
+    const rowMask = py * w;
+    const rowPatch = (py - y0) * rw;
+    for (let px = x0; px <= x1; px++) {
+      const dx = px + 0.5 - cx;
+      if (dx * dx + dy * dy <= rSq) {
+        eraseMask[rowMask + px] = 1;
+        d[(rowPatch + (px - x0)) * 4 + 3] = 0;
+        hasAnyErase = true;
+      }
+    }
+  }
+  cleanCtx.putImageData(patch, x0, y0);
+}
+
+function eraseLine(x0, y0, x1, y1, diameter) {
+  const dist = Math.hypot(x1 - x0, y1 - y0);
+  const step = Math.max(1, diameter * 0.25);
+  const steps = Math.max(1, Math.ceil(dist / step));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    eraseCircleAt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, diameter);
+  }
+}
+
+function eraseBoxRegion(rx, ry, rw, rh) {
+  if (!sheetReady || !eraseMask) return;
+  const w = baseSheetCanvas.width, h = baseSheetCanvas.height;
+  const x0 = Math.max(0, Math.floor(rx));
+  const y0 = Math.max(0, Math.floor(ry));
+  const x1 = Math.min(w - 1, Math.ceil(rx + rw) - 1);
+  const y1 = Math.min(h - 1, Math.ceil(ry + rh) - 1);
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+  if (cw <= 0 || ch <= 0) return;
+
+  for (let py = y0; py <= y1; py++) {
+    const row = py * w;
+    for (let px = x0; px <= x1; px++) {
+      eraseMask[row + px] = 1;
+    }
+  }
+  hasAnyErase = true;
+  cleanCtx.clearRect(x0, y0, cw, ch);
+}
+
+function pruneAndTrimBoxesAfterErase() {
+  if (!sheetReady || !detectedBoxes.length) return;
+  const w = cleanCanvas.width, h = cleanCanvas.height;
+  const imgData = cleanCtx.getImageData(0, 0, w, h).data;
+  const removeChroma = document.getElementById("chkRemoveChroma").checked;
+  const bgMask = removeChroma ? buildBackgroundMask(imgData, w, h) : null;
+
+  const kept = [];
+  const removedRects = [];
+
+  for (const b of detectedBoxes) {
+    const x0 = Math.max(0, b.x), y0 = Math.max(0, b.y);
+    const x1 = Math.min(w - 1, b.x + b.w - 1), y1 = Math.min(h - 1, b.y + b.h - 1);
+    let minX = x1 + 1, maxX = -1, minY = y1 + 1, maxY = -1, count = 0;
+
+    for (let py = y0; py <= y1; py++) {
+      const row = py * w;
+      for (let px = x0; px <= x1; px++) {
+        const idx = row + px;
+        if (eraseMask && eraseMask[idx] === 1) continue;
+        if (imgData[idx * 4 + 3] < 30) continue;
+        if (bgMask && bgMask[idx] === 1) continue;
+        count++;
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+      }
+    }
+
+    if (count < 12 || (maxX - minX + 1) < 6 || (maxY - minY + 1) < 6) {
+      removedRects.push(b);
+    } else {
+      const nb = { ...b, x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1, pxCount: count };
+      syncAssignedBoxRect(b, nb);
+      kept.push(nb);
+    }
+  }
+
+  if (removedRects.length) {
+    Object.keys(assignedSprites).forEach(k => {
+      const ab = assignedSprites[k];
+      if (removedRects.some(rb => rb.x === ab.x && rb.y === ab.y && rb.w === ab.w && rb.h === ab.h)) {
+        delete assignedSprites[k];
+      }
+    });
+  }
+
+  detectedBoxes = kept;
+  if (selectedBox && !detectedBoxes.includes(selectedBox)) selectedBox = null;
+  clusterIntoRowsAndSections([]);
+  document.getElementById("lblBoxCount").innerText = detectedBoxes.length;
+  buildMovesSidebar();
+}
+
 /* --- CHROMA & TRANSPARENT PNG EXPORT --- */
 function autoSampleCornerChroma(reDetect) {
   if (!sheetReady) return;
-  const off = document.createElement("canvas");
-  off.width = sheetImg.width; off.height = sheetImg.height;
-  const octx = off.getContext("2d");
-  octx.drawImage(sheetImg, 0, 0);
-  const d = octx.getImageData(0, 0, 1, 1).data;
+  const d = baseSheetCtx.getImageData(0, 0, 1, 1).data;
   if (d[3] < 30) {
     document.getElementById("lblChromaInfo").innerText = "Already Alpha";
     document.getElementById("chkRemoveChroma").checked = false;
@@ -496,12 +1028,15 @@ function isBgColorMatch(r, g, b, a) {
 function buildBackgroundMask(imgData, w, h) {
   const mask = new Uint8Array(w * h);
   if (!document.getElementById("chkRemoveChroma").checked) {
-    for (let i = 0; i < w * h; i++) if (imgData[i * 4 + 3] < 30) mask[i] = 1;
+    for (let i = 0; i < w * h; i++) {
+      if ((eraseMask && eraseMask[i] === 1) || imgData[i * 4 + 3] < 30) mask[i] = 1;
+    }
     return mask;
   }
 
   if (!document.getElementById("chkEdgeFlood").checked) {
     for (let i = 0; i < w * h; i++) {
+      if (eraseMask && eraseMask[i] === 1) { mask[i] = 1; continue; }
       const p = i * 4;
       if (isBgColorMatch(imgData[p], imgData[p + 1], imgData[p + 2], imgData[p + 3])) mask[i] = 1;
     }
@@ -514,7 +1049,7 @@ function buildBackgroundMask(imgData, w, h) {
   const tryPush = (idx) => {
     if (visited[idx]) return;
     const p = idx * 4;
-    if (isBgColorMatch(imgData[p], imgData[p + 1], imgData[p + 2], imgData[p + 3])) {
+    if ((eraseMask && eraseMask[idx] === 1) || isBgColorMatch(imgData[p], imgData[p + 1], imgData[p + 2], imgData[p + 3])) {
       visited[idx] = 1; mask[idx] = 1; q[tail++] = idx;
     }
   };
@@ -527,20 +1062,30 @@ function buildBackgroundMask(imgData, w, h) {
     if (cy > 0) tryPush(idx - w);
     if (cy < h - 1) tryPush(idx + w);
   }
+  if (eraseMask) {
+    for (let i = 0; i < w * h; i++) if (eraseMask[i] === 1) mask[i] = 1;
+  }
   return mask;
 }
 
 function refreshSheetChromaClean() {
   if (!sheetReady) return;
-  cleanCanvas.width = sheetImg.width; cleanCanvas.height = sheetImg.height;
-  cleanCtx.drawImage(sheetImg, 0, 0);
-  if (!document.getElementById("chkRemoveChroma").checked) return;
+  cleanCanvas.width = baseSheetCanvas.width; cleanCanvas.height = baseSheetCanvas.height;
+  cleanCtx.drawImage(baseSheetCanvas, 0, 0);
+  const removeChroma = document.getElementById("chkRemoveChroma").checked;
+  if (!removeChroma && !hasAnyErase) return;
 
   const imgData = cleanCtx.getImageData(0, 0, cleanCanvas.width, cleanCanvas.height);
   const d = imgData.data;
-  const bgMask = buildBackgroundMask(d, cleanCanvas.width, cleanCanvas.height);
-  for (let i = 0; i < bgMask.length; i++) {
-    if (bgMask[i]) d[i * 4 + 3] = 0;
+  if (removeChroma) {
+    const bgMask = buildBackgroundMask(d, cleanCanvas.width, cleanCanvas.height);
+    for (let i = 0; i < bgMask.length; i++) {
+      if (bgMask[i]) d[i * 4 + 3] = 0;
+    }
+  } else if (eraseMask && hasAnyErase) {
+    for (let i = 0; i < eraseMask.length; i++) {
+      if (eraseMask[i]) d[i * 4 + 3] = 0;
+    }
   }
   cleanCtx.putImageData(imgData, 0, 0);
 }
@@ -581,7 +1126,7 @@ function buildPackedAtlas(needCanvas = false, maxWidth = 1024, pad = 2) {
   let canvas = null;
   if (needCanvas && sheetReady) {
     refreshSheetChromaClean();
-    const src = document.getElementById("chkRemoveChroma").checked ? cleanCanvas : sheetImg;
+    const src = getRenderSourceCanvas();
     canvas = document.createElement("canvas");
     canvas.width = totalW;
     canvas.height = totalH;
@@ -598,6 +1143,7 @@ function buildPackedAtlas(needCanvas = false, maxWidth = 1024, pad = 2) {
 
 function downloadCleanSheet() {
   if (!sheetReady) { alert("Upload a spritesheet PNG first!"); return; }
+  if (floatingPart) commitFloatingPart();
   const char = getCharId();
   const usePack = document.getElementById("chkPackAtlas")?.checked;
   const packed = usePack ? buildPackedAtlas(true) : null;
@@ -619,6 +1165,7 @@ function downloadCleanSheet() {
 }
 
 function downloadAllHeroFiles() {
+  if (floatingPart) commitFloatingPart();
   const char = getCharId();
   const dl = (filename, content, type) => {
     const blob = content instanceof Blob ? content : new Blob([content], { type });
@@ -640,12 +1187,8 @@ function downloadAllHeroFiles() {
 /* --- SLICER & SMART MAPPER --- */
 function autoDetectSprites() {
   if (!sheetReady) { alert("Upload a spritesheet PNG first!"); return; }
-  const w = sheetImg.width, h = sheetImg.height;
-  const off = document.createElement("canvas");
-  off.width = w; off.height = h;
-  const octx = off.getContext("2d");
-  octx.drawImage(sheetImg, 0, 0);
-  const imgData = octx.getImageData(0, 0, w, h).data;
+  const w = baseSheetCanvas.width, h = baseSheetCanvas.height;
+  const imgData = baseSheetCtx.getImageData(0, 0, w, h).data;
   const bgMask = buildBackgroundMask(imgData, w, h);
 
   const visited = new Uint8Array(w * h);
@@ -695,6 +1238,7 @@ function autoDetectSprites() {
   }
 
   detectedBoxes = rawBoxes.filter(b => b.w >= 12 && b.h >= 14 && b.pxCount >= 35);
+  selectedBox = null;
   clusterIntoRowsAndSections(labelMarkers);
   document.getElementById("lblBoxCount").innerText = detectedBoxes.length;
   drawSheetCanvas();
@@ -715,7 +1259,10 @@ function mergeNearbyLimbs(boxes) {
         const gx = Math.max(0, Math.max(a.x, b.x) - Math.min(a.x + a.w, b.x + b.w));
         const gy = Math.max(0, Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h));
         const smallText = (a.h < 22 && b.h < 22 && a.x < 95 && b.x < 95 && gx <= 8 && gy <= 4);
-        const sameBody = (gx <= 4 && gy <= 6) && (Math.max(a.x + a.w, b.x + b.w) - Math.min(a.x, b.x) < Math.max(a.w, b.w) * 1.85 + 24);
+        const smallFragment = (Math.min(a.pxCount, b.pxCount) < 260) || (Math.min(a.w, b.w) < 26 && Math.min(a.h, b.h) < 26);
+        const overlapX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+        const sameVerticalColumn = overlapX > Math.min(a.w, b.w) * 0.35 && gy <= 4 && (Math.max(a.x + a.w, b.x + b.w) - Math.min(a.x, b.x) < Math.max(a.w, b.w) * 1.25);
+        const sameBody = (smallFragment && gx <= 4 && gy <= 6 && (Math.max(a.x + a.w, b.x + b.w) - Math.min(a.x, b.x) < Math.max(a.w, b.w) * 1.5 + 16)) || sameVerticalColumn;
         if (smallText || sameBody) {
           const nx = Math.min(a.x, b.x), ny = Math.min(a.y, b.y);
           const nw = Math.max(a.x + a.w, b.x + b.w) - nx, nh = Math.max(a.y + a.h, b.y + b.h) - ny;
@@ -916,21 +1463,38 @@ function resetFrameOffsets() {
 
 /* --- FREE PAN & CURSOR ZOOM --- */
 function setCanvasTool(tool) {
+  if (canvasTool === "movePart" && tool !== "movePart" && floatingPart) commitFloatingPart();
   canvasTool = tool;
   document.getElementById("toolPanBtn").classList.toggle("active-tool", tool === "pan");
   document.getElementById("toolAssignBtn").classList.toggle("active-tool", tool === "assign");
   document.getElementById("toolDrawBtn").classList.toggle("active-tool", tool === "draw");
+  document.getElementById("toolMovePartBtn").classList.toggle("active-tool", tool === "movePart");
+  document.getElementById("toolEraseBtn").classList.toggle("active-tool", tool === "erase");
   document.getElementById("btnEyedropper").classList.toggle("active-tool", tool === "eyedropper");
-  sheetViewport.classList.toggle("draw-mode", tool === "draw");
+
+  document.getElementById("drawControlsBar").classList.toggle("hidden", tool !== "draw");
+  document.getElementById("movePartControlsBar").classList.toggle("hidden", tool !== "movePart");
+  document.getElementById("eraseControlsBar").classList.toggle("hidden", tool !== "erase");
+
+  sheetViewport.classList.toggle("draw-mode", tool === "draw" || tool === "movePart");
+  sheetViewport.classList.toggle("erase-mode", tool === "erase");
   sheetViewport.classList.toggle("eyedrop-mode", tool === "eyedropper");
+
+  if (tool === "erase") setEraseMode(eraseMode);
+  else if (tool === "draw") setDrawBoxMode(drawBoxMode);
+  else if (tool === "movePart") document.getElementById("lblStatus").innerText = "Drag box over a sprite part (or click a box) to lift & move onto another sprite";
+  else if (tool === "assign") document.getElementById("lblStatus").innerText = "Click any box to assign it to the active slot";
+  else if (tool === "eyedropper") document.getElementById("lblStatus").innerText = "Click background color on the sheet to sample chroma";
+  else document.getElementById("lblStatus").innerText = "Click box to select • Drag inside selected box to move / corners to resize • Drag outside to pan";
+  drawSheetCanvas();
 }
 
 function resizeSheetCanvas() { if (!sheetCanvas || !sheetViewport) return; sheetCanvas.width = sheetViewport.clientWidth; sheetCanvas.height = sheetViewport.clientHeight; drawSheetCanvas(); }
 function resetZoom() {
   if (!sheetReady) return;
-  zoom = Math.max(0.15, Math.min((sheetCanvas.width - 60) / sheetImg.width, (sheetCanvas.height - 80) / sheetImg.height, 1.5));
-  panX = (sheetCanvas.width - sheetImg.width * zoom) / 2;
-  panY = Math.max(50, (sheetCanvas.height - sheetImg.height * zoom) / 2);
+  zoom = Math.max(0.15, Math.min((sheetCanvas.width - 60) / baseSheetCanvas.width, (sheetCanvas.height - 80) / baseSheetCanvas.height, 1.5));
+  panX = (sheetCanvas.width - baseSheetCanvas.width * zoom) / 2;
+  panY = Math.max(50, (sheetCanvas.height - baseSheetCanvas.height * zoom) / 2);
   document.getElementById("lblZoom").innerText = Math.round(zoom * 100) + "%";
   drawSheetCanvas();
 }
@@ -948,7 +1512,28 @@ function setupSheetEvents() {
   window.addEventListener("keydown", e => {
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
     if (e.code === "Space") spaceKey = true;
-    if ((e.code === "Delete" || e.code === "Backspace") && !document.getElementById("viewStudio").classList.contains("hidden")) deleteSelectedBox();
+    if (!document.getElementById("viewStudio").classList.contains("hidden")) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (canvasTool === "draw") undoBoxAction();
+        else undoErase();
+        return;
+      }
+      if (floatingPart) {
+        if (e.key === "Enter") { e.preventDefault(); commitFloatingPart(); return; }
+        if (e.key === "Escape") { e.preventDefault(); cancelFloatingPart(); return; }
+        if (["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)) {
+          e.preventDefault();
+          if (e.key === "ArrowLeft") floatingPart.x--;
+          if (e.key === "ArrowRight") floatingPart.x++;
+          if (e.key === "ArrowUp") floatingPart.y--;
+          if (e.key === "ArrowDown") floatingPart.y++;
+          drawSheetCanvas();
+          return;
+        }
+      }
+      if (e.code === "Delete" || e.code === "Backspace") deleteSelectedBox();
+    }
   });
   window.addEventListener("keyup", e => { if (e.code === "Space") spaceKey = false; });
 
@@ -959,10 +1544,8 @@ function setupSheetEvents() {
 
     if (canvasTool === "eyedropper" && e.button === 0 && sheetReady) {
       const px = Math.floor(wx), py = Math.floor(wy);
-      if (px >= 0 && px < sheetImg.width && py >= 0 && py < sheetImg.height) {
-        const off = document.createElement("canvas"); off.width = 1; off.height = 1;
-        off.getContext("2d").drawImage(sheetImg, px, py, 1, 1, 0, 0, 1, 1);
-        const p = off.getContext("2d").getImageData(0, 0, 1, 1).data;
+      if (px >= 0 && px < baseSheetCanvas.width && py >= 0 && py < baseSheetCanvas.height) {
+        const p = baseSheetCtx.getImageData(px, py, 1, 1).data;
         customChroma = { r: p[0], g: p[1], b: p[2] };
         document.getElementById("colChroma").value = "#" + ((1 << 24) + (p[0] << 16) + (p[1] << 8) + p[2]).toString(16).slice(1);
         document.getElementById("lblChromaInfo").innerText = `RGB(${p[0]},${p[1]},${p[2]})`;
@@ -972,18 +1555,125 @@ function setupSheetEvents() {
     }
 
     pointerDown = true; downX = lastX = mx; downY = lastY = my;
+
+    if (canvasTool === "pan" && e.button === 0 && !spaceKey && selectedBox) {
+      const h = getResizeHandleAt(selectedBox, wx, wy);
+      if (h) {
+        pushBoxUndo();
+        resizingBox = true; resizeHandle = h; boxDragOrig = { ...selectedBox };
+        return;
+      }
+      const smallest = getSmallestBoxAt(wx, wy);
+      if (smallest === selectedBox) {
+        pushBoxUndo();
+        movingBox = true; boxDragOrig = { ...selectedBox };
+        boxMoveStartWX = wx; boxMoveStartWY = wy;
+        return;
+      }
+    }
+
+    if (canvasTool === "movePart" && e.button === 0 && !spaceKey && sheetReady) {
+      if (floatingPart) {
+        if (wx >= floatingPart.x && wx <= floatingPart.x + floatingPart.w && wy >= floatingPart.y && wy <= floatingPart.y + floatingPart.h) {
+          draggingPart = true;
+          partDragOffX = wx - floatingPart.x;
+          partDragOffY = wy - floatingPart.y;
+          return;
+        }
+        commitFloatingPart();
+      }
+      selectingPart = true;
+      drawStartWX = drawCurWX = Math.round(wx);
+      drawStartWY = drawCurWY = Math.round(wy);
+      drawSheetCanvas();
+      return;
+    }
+
+    if (canvasTool === "erase" && e.button === 0 && !spaceKey && sheetReady) {
+      pushEraseUndo();
+      if (eraseMode === "brush") {
+        isErasing = true; lastEraseWX = wx; lastEraseWY = wy;
+        eraseCircleAt(wx, wy, eraseBrushSize);
+        drawSheetCanvas();
+      } else {
+        isEraseBox = true;
+        drawStartWX = drawCurWX = Math.round(wx);
+        drawStartWY = drawCurWY = Math.round(wy);
+        drawSheetCanvas();
+      }
+      return;
+    }
+
     if (canvasTool === "draw" && e.button === 0 && !spaceKey) {
       isDrawingBox = true; drawStartWX = drawCurWX = Math.round(wx); drawStartWY = drawCurWY = Math.round(wy); return;
     }
+
     isPanning = true; sheetViewport.classList.add("grabbing");
   });
 
   sheetCanvas.addEventListener("contextmenu", e => e.preventDefault());
+  sheetCanvas.addEventListener("mouseleave", () => { hoverWX = null; hoverWY = null; if (canvasTool === "erase") drawSheetCanvas(); });
+
   window.addEventListener("mousemove", e => {
-    if (!pointerDown) return;
     const rect = sheetCanvas.getBoundingClientRect();
     const mx = e.clientX - rect.left, my = e.clientY - rect.top;
-    if (isDrawingBox) { drawCurWX = Math.round((mx - panX) / zoom); drawCurWY = Math.round((my - panY) / zoom); drawSheetCanvas(); return; }
+    const wx = (mx - panX) / zoom, wy = (my - panY) / zoom;
+
+    if (canvasTool === "erase" && !isPanning) {
+      hoverWX = wx; hoverWY = wy;
+      if (!pointerDown) { drawSheetCanvas(); return; }
+    }
+
+    if (!pointerDown) return;
+
+    if (movingBox && selectedBox && boxDragOrig) {
+      selectedBox.x = Math.round(boxDragOrig.x + (wx - boxMoveStartWX));
+      selectedBox.y = Math.round(boxDragOrig.y + (wy - boxMoveStartWY));
+      drawSheetCanvas();
+      return;
+    }
+
+    if (resizingBox && selectedBox && boxDragOrig) {
+      const rx = Math.round(wx), ry = Math.round(wy);
+      const origR = boxDragOrig.x + boxDragOrig.w, origB = boxDragOrig.y + boxDragOrig.h;
+      if (resizeHandle.includes("l")) {
+        selectedBox.x = Math.min(origR - 6, rx);
+        selectedBox.w = origR - selectedBox.x;
+      }
+      if (resizeHandle.includes("r")) {
+        selectedBox.w = Math.max(6, rx - boxDragOrig.x);
+      }
+      if (resizeHandle.includes("t")) {
+        selectedBox.y = Math.min(origB - 6, ry);
+        selectedBox.h = origB - selectedBox.y;
+      }
+      if (resizeHandle.includes("b")) {
+        selectedBox.h = Math.max(6, ry - boxDragOrig.y);
+      }
+      drawSheetCanvas();
+      return;
+    }
+
+    if (draggingPart && floatingPart) {
+      floatingPart.x = Math.round(wx - partDragOffX);
+      floatingPart.y = Math.round(wy - partDragOffY);
+      drawSheetCanvas();
+      return;
+    }
+
+    if (isErasing) {
+      eraseLine(lastEraseWX, lastEraseWY, wx, wy, eraseBrushSize);
+      lastEraseWX = wx; lastEraseWY = wy;
+      drawSheetCanvas();
+      return;
+    }
+
+    if (selectingPart || isEraseBox || isDrawingBox) {
+      drawCurWX = Math.round(wx); drawCurWY = Math.round(wy);
+      drawSheetCanvas();
+      return;
+    }
+
     if (isPanning) { panX += mx - lastX; panY += my - lastY; lastX = mx; lastY = my; drawSheetCanvas(); }
   });
 
@@ -991,19 +1681,96 @@ function setupSheetEvents() {
     if (!pointerDown) return;
     const rect = sheetCanvas.getBoundingClientRect();
     const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    const wx = (mx - panX) / zoom, wy = (my - panY) / zoom;
+
+    if (movingBox || resizingBox) {
+      const changed = selectedBox && boxDragOrig && (
+        selectedBox.x !== boxDragOrig.x || selectedBox.y !== boxDragOrig.y ||
+        selectedBox.w !== boxDragOrig.w || selectedBox.h !== boxDragOrig.h
+      );
+      if (!changed) boxUndoStack.pop();
+      else {
+        syncAssignedBoxRect(boxDragOrig, selectedBox);
+        clusterIntoRowsAndSections([]);
+        renderMiniPreview();
+      }
+      movingBox = resizingBox = false; resizeHandle = null; boxDragOrig = null; pointerDown = false;
+      drawSheetCanvas();
+      return;
+    }
+
+    if (draggingPart) {
+      draggingPart = false; pointerDown = false;
+      drawSheetCanvas();
+      return;
+    }
+
+    if (selectingPart) {
+      selectingPart = false; pointerDown = false;
+      const x = Math.min(drawStartWX, drawCurWX), y = Math.min(drawStartWY, drawCurWY);
+      const w = Math.abs(drawCurWX - drawStartWX), h = Math.abs(drawCurWY - drawStartWY);
+      if (w < 5 && h < 5) {
+        const b = getSmallestBoxAt(wx, wy);
+        if (b) liftFloatingPart(b.x, b.y, b.w, b.h);
+      } else if (w >= 4 && h >= 4) {
+        liftFloatingPart(x, y, w, h);
+      }
+      drawSheetCanvas();
+      return;
+    }
+
+    if (isErasing) {
+      isErasing = false; pointerDown = false;
+      pruneAndTrimBoxesAfterErase();
+      drawSheetCanvas();
+      renderMiniPreview();
+      return;
+    }
+
+    if (isEraseBox) {
+      const x = Math.min(drawStartWX, drawCurWX), y = Math.min(drawStartWY, drawCurWY);
+      const w = Math.abs(drawCurWX - drawStartWX), h = Math.abs(drawCurWY - drawStartWY);
+      if (w >= 2 && h >= 2) {
+        eraseBoxRegion(x, y, w, h);
+        pruneAndTrimBoxesAfterErase();
+      } else {
+        eraseUndoStack.pop();
+      }
+      isEraseBox = false; pointerDown = false;
+      drawSheetCanvas();
+      renderMiniPreview();
+      return;
+    }
+
     if (isDrawingBox) {
       const x = Math.min(drawStartWX, drawCurWX), y = Math.min(drawStartWY, drawCurWY);
       const w = Math.abs(drawCurWX - drawStartWX), h = Math.abs(drawCurWY - drawStartWY);
-      if (w >= 8 && h >= 8) {
-        const nb = { x, y, w, h, pxCount: w * h, redRatio: 0, offX: 0, offY: 0, hit: false, damage: 15 };
-        detectedBoxes.push(nb); selectedBox = nb;
-        document.getElementById("lblBoxCount").innerText = detectedBoxes.length;
+
+      if (drawBoxMode === "delete") {
+        deleteBoxesInRegion(x, y, w, h);
+      } else if (drawBoxMode === "detect") {
+        detectBoxesInRegion(x, y, w, h);
+      } else if (w >= 4 && h >= 4) {
+        let nb = (drawBoxMode === "snap") ? tightFitBoxPixels(x, y, w, h) : null;
+        if (!nb && w >= 8 && h >= 8) {
+          nb = { x, y, w, h, pxCount: w * h, redRatio: 0, offX: 0, offY: 0, hit: false, damage: 15 };
+        }
+        if (nb) {
+          pushBoxUndo();
+          detectedBoxes.push(nb);
+          selectedBox = nb;
+          clusterIntoRowsAndSections([]);
+          document.getElementById("lblBoxCount").innerText = detectedBoxes.length;
+        }
       }
-      isDrawingBox = false; pointerDown = false; drawSheetCanvas(); return;
+      isDrawingBox = false; pointerDown = false;
+      drawSheetCanvas();
+      renderMiniPreview();
+      return;
     }
+
     if (Math.hypot(mx - downX, my - downY) < 5 && e.button === 0 && !spaceKey) {
-      const wx = (mx - panX) / zoom, wy = (my - panY) / zoom;
-      selectedBox = detectedBoxes.find(b => wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h) || null;
+      selectedBox = getSmallestBoxAt(wx, wy);
       if (selectedBox && canvasTool === "assign") assignBoxToActiveSlot(selectedBox);
       drawSheetCanvas();
     }
@@ -1077,16 +1844,22 @@ function assignBoxToActiveSlot(box) {
 }
 function splitSelectedBox(parts) {
   if (!selectedBox) return;
+  pushBoxUndo();
   const idx = detectedBoxes.indexOf(selectedBox); if (idx === -1) return;
   const o = detectedBoxes.splice(idx, 1)[0], pw = Math.floor(o.w / parts);
   for (let p = 0; p < parts; p++) detectedBoxes.push({ x: o.x + p * pw, y: o.y, w: pw, h: o.h, pxCount: pw * o.h, redRatio: 0, offX: 0, offY: 0, hit: false, damage: 15 });
-  clusterIntoRowsAndSections([]); selectedBox = null; drawSheetCanvas();
+  clusterIntoRowsAndSections([]); selectedBox = null;
+  document.getElementById("lblBoxCount").innerText = detectedBoxes.length;
+  drawSheetCanvas();
 }
 function deleteSelectedBox() {
   if (!selectedBox) return;
+  pushBoxUndo();
   const sb = selectedBox; detectedBoxes = detectedBoxes.filter(b => b !== sb);
-  Object.keys(assignedSprites).forEach(k => { const ab = assignedSprites[k]; if (ab.x === sb.x && ab.y === sb.y) delete assignedSprites[k]; });
-  selectedBox = null; clusterIntoRowsAndSections([]); buildMovesSidebar(); drawSheetCanvas(); renderMiniPreview();
+  Object.keys(assignedSprites).forEach(k => { const ab = assignedSprites[k]; if (ab.x === sb.x && ab.y === sb.y && ab.w === sb.w && ab.h === sb.h) delete assignedSprites[k]; });
+  selectedBox = null; clusterIntoRowsAndSections([]);
+  document.getElementById("lblBoxCount").innerText = detectedBoxes.length;
+  buildMovesSidebar(); drawSheetCanvas(); renderMiniPreview();
 }
 function assignRowToActiveMove() {
   if (!selectedBox) { alert("Select a box in the target row first!"); return; }
@@ -1097,14 +1870,63 @@ function drawSheetCanvas() {
   sctx.clearRect(0, 0, sheetCanvas.width, sheetCanvas.height);
   if (!sheetReady) { sctx.fillStyle = "#666"; sctx.font = "14px monospace"; sctx.textAlign = "center"; sctx.fillText("Upload Spritesheet PNG to begin", sheetCanvas.width / 2, sheetCanvas.height / 2); return; }
   sctx.save(); sctx.translate(panX, panY); sctx.scale(zoom, zoom); sctx.imageSmoothingEnabled = zoom < 1.5;
-  sctx.drawImage(document.getElementById("chkRemoveChroma").checked ? cleanCanvas : sheetImg, 0, 0);
+  sctx.drawImage(getRenderSourceCanvas(), 0, 0);
   detectedBoxes.forEach(b => { sctx.strokeStyle = "rgba(46,213,115,0.45)"; sctx.lineWidth = Math.max(1, 1 / zoom); sctx.strokeRect(b.x, b.y, b.w, b.h); });
   Object.keys(assignedSprites).forEach(k => {
     const b = assignedSprites[k]; sctx.strokeStyle = "#2ed573"; sctx.lineWidth = 1.6 / zoom; sctx.strokeRect(b.x, b.y, b.w, b.h);
     if (zoom >= 0.45) { sctx.fillStyle = "#2ed573"; sctx.font = `bold ${Math.max(8, 10 / zoom)}px monospace`; sctx.fillText(k, b.x, b.y - 2 / zoom); }
   });
-  if (selectedBox) { sctx.strokeStyle = "#ff4757"; sctx.lineWidth = 2.5 / zoom; sctx.strokeRect(selectedBox.x, selectedBox.y, selectedBox.w, selectedBox.h); }
-  if (isDrawingBox) { sctx.strokeStyle = "#ffa502"; sctx.lineWidth = 2 / zoom; sctx.strokeRect(Math.min(drawStartWX, drawCurWX), Math.min(drawStartWY, drawCurWY), Math.abs(drawCurWX - drawStartWX), Math.abs(drawCurWY - drawStartWY)); }
+  if (selectedBox) {
+    sctx.strokeStyle = "#ff4757"; sctx.lineWidth = 2.5 / zoom;
+    sctx.strokeRect(selectedBox.x, selectedBox.y, selectedBox.w, selectedBox.h);
+    if (canvasTool === "pan") {
+      const hs = 6 / zoom;
+      sctx.fillStyle = "#ffffff"; sctx.strokeStyle = "#ff4757"; sctx.lineWidth = 1.5 / zoom;
+      [
+        [selectedBox.x, selectedBox.y],
+        [selectedBox.x + selectedBox.w, selectedBox.y],
+        [selectedBox.x, selectedBox.y + selectedBox.h],
+        [selectedBox.x + selectedBox.w, selectedBox.y + selectedBox.h]
+      ].forEach(([cx, cy]) => {
+        sctx.fillRect(cx - hs / 2, cy - hs / 2, hs, hs);
+        sctx.strokeRect(cx - hs / 2, cy - hs / 2, hs, hs);
+      });
+    }
+  }
+  if (isDrawingBox) {
+    sctx.strokeStyle = (drawBoxMode === "delete") ? "#ff4757" : "#ffa502";
+    sctx.lineWidth = 2 / zoom;
+    sctx.strokeRect(Math.min(drawStartWX, drawCurWX), Math.min(drawStartWY, drawCurWY), Math.abs(drawCurWX - drawStartWX), Math.abs(drawCurWY - drawStartWY));
+  }
+  if (selectingPart) {
+    const sx = Math.min(drawStartWX, drawCurWX), sy = Math.min(drawStartWY, drawCurWY);
+    const sw = Math.abs(drawCurWX - drawStartWX), sh = Math.abs(drawCurWY - drawStartWY);
+    sctx.strokeStyle = "#1e90ff"; sctx.lineWidth = 2 / zoom;
+    sctx.strokeRect(sx, sy, sw, sh);
+  }
+  if (floatingPart) {
+    sctx.drawImage(floatingPart.canvas, floatingPart.x, floatingPart.y);
+    sctx.save();
+    sctx.setLineDash([4 / zoom, 3 / zoom]);
+    sctx.strokeStyle = "#00d2d3"; sctx.lineWidth = 2 / zoom;
+    sctx.strokeRect(floatingPart.x, floatingPart.y, floatingPart.w, floatingPart.h);
+    sctx.restore();
+  }
+  if (isEraseBox) {
+    const ex = Math.min(drawStartWX, drawCurWX), ey = Math.min(drawStartWY, drawCurWY);
+    const ew = Math.abs(drawCurWX - drawStartWX), eh = Math.abs(drawCurWY - drawStartWY);
+    sctx.fillStyle = "rgba(255, 71, 87, 0.25)";
+    sctx.fillRect(ex, ey, ew, eh);
+    sctx.strokeStyle = "#ff4757"; sctx.lineWidth = 2 / zoom;
+    sctx.strokeRect(ex, ey, ew, eh);
+  }
+  if (canvasTool === "erase" && eraseMode === "brush" && !spaceKey && hoverWX !== null && hoverWY !== null) {
+    sctx.strokeStyle = "#ff4757";
+    sctx.lineWidth = Math.max(1, 1.5 / zoom);
+    sctx.beginPath();
+    sctx.arc(hoverWX, hoverWY, eraseBrushSize / 2, 0, Math.PI * 2);
+    sctx.stroke();
+  }
   sctx.restore();
 }
 function togglePlayPreview() { isPreviewPlaying = !isPreviewPlaying; document.getElementById("btnPlayPause").innerText = isPreviewPlaying ? "Pause" : "Play"; }
@@ -1117,7 +1939,7 @@ function renderMiniPreview() {
   const s = Math.min((miniCanvas.width - 24) / box.w, (miniCanvas.height - 28) / box.h);
   const dw = box.w * s, dh = box.h * s, dx = (miniCanvas.width - dw) / 2 + (box.offX || 0) * s, dy = (miniCanvas.height - 15) - dh - (box.offY || 0) * s;
   mctx.imageSmoothingEnabled = false;
-  mctx.drawImage(document.getElementById("chkRemoveChroma").checked ? cleanCanvas : sheetImg, box.x, box.y, box.w, box.h, dx, dy, dw, dh);
+  mctx.drawImage(getRenderSourceCanvas(), box.x, box.y, box.w, box.h, dx, dy, dw, dh);
 }
 
 /* --- JS IMPORTER --- */
@@ -1156,6 +1978,7 @@ function setupJSFilesImporter() {
 
 /* --- ARENA --- */
 function switchView(v) {
+  if (floatingPart && v !== "studio") commitFloatingPart();
   const isS = v === "studio";
   document.getElementById("viewStudio").classList.toggle("hidden", !isS);
   document.getElementById("viewArena").classList.toggle("hidden", isS);
@@ -1164,7 +1987,7 @@ function switchView(v) {
   if (isS) resizeSheetCanvas();
 }
 function setupArenaInputs() {
-  window.addEventListener("keydown", e => { if (e.target.tagName === "INPUT") return; const k = e.key.toUpperCase(); keys[k] = true; if (["ARROWUP","ARROWDOWN","ARROWLEFT","ARROWRIGHT"," "].includes(k)) e.preventDefault(); });
+  window.addEventListener("keydown", e => { if (e.target.tagName === "INPUT") return; const k = e.key.toUpperCase(); keys[k] = true; if (["ARROWUP","ARROWDOWN","ARROWLEFT","ARROWRIGHT"," "].includes(k) && document.getElementById("viewStudio").classList.contains("hidden")) e.preventDefault(); });
   window.addEventListener("keyup", e => { keys[e.key.toUpperCase()] = false; });
 }
 function updateArena() {
@@ -1231,7 +2054,7 @@ function drawArena() {
     actx.save(); actx.imageSmoothingEnabled = false;
     const facesLeft = document.getElementById("chkSheetFacesLeft").checked;
     const flipX = (P1.direction === -1) ? facesLeft : !facesLeft;
-    const src = document.getElementById("chkRemoveChroma").checked ? cleanCanvas : sheetImg;
+    const src = getRenderSourceCanvas();
     if (flipX) { actx.translate(rx, 0); actx.scale(-1, 1); actx.drawImage(src, box.x, box.y, box.w, box.h, -sw / 2, ry, sw, sh); }
     else actx.drawImage(src, box.x, box.y, box.w, box.h, rx - sw / 2, ry, sw, sh);
     actx.restore();
@@ -1251,9 +2074,13 @@ function masterLoop(ts) {
   requestAnimationFrame(masterLoop);
 }
 
-/* --- 100% WESKER-ALIGNED EXPORTER --- */
+
 let activeExportTab = 1;
-function openExportModal() { document.getElementById("exportModal").style.display = "flex"; showExportTab(activeExportTab); }
+function openExportModal() {
+  if (floatingPart) commitFloatingPart();
+  document.getElementById("exportModal").style.display = "flex";
+  showExportTab(activeExportTab);
+}
 function closeExportModal() { document.getElementById("exportModal").style.display = "none"; }
 function showExportTab(t) {
   activeExportTab = t;
@@ -1269,7 +2096,7 @@ function showExportTab(t) {
     if (packed) {
       infoEl.innerText = `Packed PNG: ${packed.width}×${packed.height} (${packed.uniqueCount} unique frames)`;
     } else if (sheetReady) {
-      infoEl.innerText = `Original PNG: ${sheetImg.width}×${sheetImg.height}`;
+      infoEl.innerText = `Original PNG: ${baseSheetCanvas.width}×${baseSheetCanvas.height}`;
     } else {
       infoEl.innerText = "";
     }
@@ -1830,5 +2657,3 @@ function copyExportCode() {
 </script>
 </body>
 </html>
-
-
