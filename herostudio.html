@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -246,6 +247,8 @@
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <button class="btn btn-sec" style="flex:1;" onclick="togglePlayPreview()" id="btnPlayPause">Pause</button>
+		  <button class="btn btn-sec" style="flex:1;" onclick="togglePlayPreview()" id="btnPlayPause">Pause</button>
+<button class="btn btn-gold" onclick="exportMoveGif()" title="Save Move as GIF" style="margin-left:4px; padding:5px 8px;">GIF</button>
           <span style="font-size:0.7rem; color:var(--text-muted); margin-left:8px;">FPS: <strong id="lblFps">8</strong></span>
           <input type="range" id="rngFps" min="2" max="24" value="8" style="width:70px; margin-left:6px;" oninput="previewFps = parseInt(this.value); document.getElementById('lblFps').innerText = this.value;">
         </div>
@@ -408,6 +411,8 @@ let cleanCtx = cleanCanvas.getContext("2d", { willReadFrequently: true });
 let sheetReady = false;
 
 let customChroma = { r: 0, g: 162, b: 232 };
+let hasPrimaryChroma = true;
+let extraEdgeBgColors = [];
 let chromaTolerance = 24;
 let canvasTool = "pan";
 
@@ -995,21 +1000,53 @@ function pruneAndTrimBoxesAfterErase() {
 /* --- CHROMA & TRANSPARENT PNG EXPORT --- */
 function autoSampleCornerChroma(reDetect) {
   if (!sheetReady) return;
-  const d = baseSheetCtx.getImageData(0, 0, 1, 1).data;
+  const w = baseSheetCanvas.width, h = baseSheetCanvas.height;
+  const corners = [
+    baseSheetCtx.getImageData(0, 0, 1, 1).data,
+    baseSheetCtx.getImageData(w - 1, 0, 1, 1).data,
+    baseSheetCtx.getImageData(0, h - 1, 1, 1).data,
+    baseSheetCtx.getImageData(w - 1, h - 1, 1, 1).data
+  ];
+
+  const d = corners[0];
+  extraEdgeBgColors = [];
+
   if (d[3] < 30) {
+    hasPrimaryChroma = false;
     document.getElementById("lblChromaInfo").innerText = "Already Alpha";
-    document.getElementById("chkRemoveChroma").checked = false;
   } else {
+    hasPrimaryChroma = true;
     customChroma = { r: d[0], g: d[1], b: d[2] };
     document.getElementById("colChroma").value = "#" + ((1 << 24) + (d[0] << 16) + (d[1] << 8) + d[2]).toString(16).slice(1);
     document.getElementById("lblChromaInfo").innerText = `RGB(${d[0]},${d[1]},${d[2]})`;
-    document.getElementById("chkRemoveChroma").checked = true;
   }
+
+  let hasMagenta = false;
+  for (const c of corners) {
+    if (c[3] < 30) continue;
+    if (c[0] > 180 && c[1] < 70 && c[2] > 180) hasMagenta = true;
+    if (hasPrimaryChroma) {
+      const dr = c[0] - customChroma.r, dg = c[1] - customChroma.g, db = c[2] - customChroma.b;
+      if ((dr * dr + dg * dg + db * db) > chromaTolerance * chromaTolerance) {
+        if (!extraEdgeBgColors.some(e => e.r === c[0] && e.g === c[1] && e.b === c[2])) {
+          extraEdgeBgColors.push({ r: c[0], g: c[1], b: c[2] });
+        }
+      }
+    } else {
+      if (!extraEdgeBgColors.some(e => e.r === c[0] && e.g === c[1] && e.b === c[2])) {
+        extraEdgeBgColors.push({ r: c[0], g: c[1], b: c[2] });
+      }
+    }
+  }
+  if (hasMagenta) document.getElementById("chkStripMagenta").checked = true;
+  document.getElementById("chkRemoveChroma").checked = hasPrimaryChroma || hasMagenta || extraEdgeBgColors.length > 0;
+
   if (reDetect) { refreshSheetChromaClean(); autoDetectSprites(); }
 }
 
 function userSetChroma(hex) {
   const num = parseInt(hex.replace("#", ""), 16);
+  hasPrimaryChroma = true;
   customChroma = { r: (num >> 16) & 255, g: (num >> 8) & 255, b: num & 255 };
   document.getElementById("lblChromaInfo").innerText = `RGB(${customChroma.r},${customChroma.g},${customChroma.b})`;
   refreshSheetChromaClean();
@@ -1019,8 +1056,10 @@ function userSetChroma(hex) {
 
 function isBgColorMatch(r, g, b, a) {
   if (a < 30) return true;
-  const dr = r - customChroma.r, dg = g - customChroma.g, db = b - customChroma.b;
-  if ((dr * dr + dg * dg + db * db) <= (chromaTolerance * chromaTolerance)) return true;
+  if (hasPrimaryChroma) {
+    const dr = r - customChroma.r, dg = g - customChroma.g, db = b - customChroma.b;
+    if ((dr * dr + dg * dg + db * db) <= (chromaTolerance * chromaTolerance)) return true;
+  }
   if (document.getElementById("chkStripMagenta").checked && r > 180 && g < 70 && b > 180) return true;
   return false;
 }
@@ -1040,28 +1079,60 @@ function buildBackgroundMask(imgData, w, h) {
       const p = i * 4;
       if (isBgColorMatch(imgData[p], imgData[p + 1], imgData[p + 2], imgData[p + 3])) mask[i] = 1;
     }
-    return mask;
+  } else {
+    const visited = new Uint8Array(w * h);
+    const q = new Int32Array(w * h);
+    let head = 0, tail = 0;
+    const tryPush = (idx) => {
+      if (visited[idx]) return;
+      const p = idx * 4;
+      if ((eraseMask && eraseMask[idx] === 1) || isBgColorMatch(imgData[p], imgData[p + 1], imgData[p + 2], imgData[p + 3])) {
+        visited[idx] = 1; mask[idx] = 1; q[tail++] = idx;
+      }
+    };
+    for (let x = 0; x < w; x++) { tryPush(x); tryPush((h - 1) * w + x); }
+    for (let y = 0; y < h; y++) { tryPush(y * w); tryPush(y * w + (w - 1)); }
+    while (head < tail) {
+      const idx = q[head++], cx = idx % w, cy = (idx / w) | 0;
+      if (cx > 0) tryPush(idx - 1);
+      if (cx < w - 1) tryPush(idx + 1);
+      if (cy > 0) tryPush(idx - w);
+      if (cy < h - 1) tryPush(idx + w);
+    }
   }
 
-  const visited = new Uint8Array(w * h);
-  const q = new Int32Array(w * h);
-  let head = 0, tail = 0;
-  const tryPush = (idx) => {
-    if (visited[idx]) return;
-    const p = idx * 4;
-    if ((eraseMask && eraseMask[idx] === 1) || isBgColorMatch(imgData[p], imgData[p + 1], imgData[p + 2], imgData[p + 3])) {
-      visited[idx] = 1; mask[idx] = 1; q[tail++] = idx;
+  // Edge flood-fill secondary padding colors (e.g. Dudley's black #000000 empty region)
+  if (extraEdgeBgColors.length) {
+    const visited2 = new Uint8Array(w * h);
+    const q2 = new Int32Array(w * h);
+    let head2 = 0, tail2 = 0;
+    const matchesExtra = (p) => {
+      if (imgData[p + 3] < 30) return true;
+      for (const ec of extraEdgeBgColors) {
+        if (Math.abs(imgData[p] - ec.r) <= 6 && Math.abs(imgData[p + 1] - ec.g) <= 6 && Math.abs(imgData[p + 2] - ec.b) <= 6) return true;
+      }
+      return false;
+    };
+    const tryPush2 = (idx) => {
+      if (visited2[idx]) return;
+      const p = idx * 4;
+      if (mask[idx] === 1 || matchesExtra(p)) {
+        visited2[idx] = 1;
+        if (matchesExtra(p)) mask[idx] = 1;
+        if (mask[idx] === 1) q2[tail2++] = idx;
+      }
+    };
+    for (let x = 0; x < w; x++) { tryPush2(x); tryPush2((h - 1) * w + x); }
+    for (let y = 0; y < h; y++) { tryPush2(y * w); tryPush2(y * w + (w - 1)); }
+    while (head2 < tail2) {
+      const idx = q2[head2++], cx = idx % w, cy = (idx / w) | 0;
+      if (cx > 0) tryPush2(idx - 1);
+      if (cx < w - 1) tryPush2(idx + 1);
+      if (cy > 0) tryPush2(idx - w);
+      if (cy < h - 1) tryPush2(idx + w);
     }
-  };
-  for (let x = 0; x < w; x++) { tryPush(x); tryPush((h - 1) * w + x); }
-  for (let y = 0; y < h; y++) { tryPush(y * w); tryPush(y * w + (w - 1)); }
-  while (head < tail) {
-    const idx = q[head++], cx = idx % w, cy = (idx / w) | 0;
-    if (cx > 0) tryPush(idx - 1);
-    if (cx < w - 1) tryPush(idx + 1);
-    if (cy > 0) tryPush(idx - w);
-    if (cy < h - 1) tryPush(idx + w);
   }
+
   if (eraseMask) {
     for (let i = 0; i < w * h; i++) if (eraseMask[i] === 1) mask[i] = 1;
   }
@@ -1134,7 +1205,7 @@ function buildPackedAtlas(needCanvas = false, maxWidth = 1024, pad = 2) {
     ctx.imageSmoothingEnabled = false;
     for (const r of uniqueRects) {
       const pos = map[r.sig];
-      ctx.drawImage(src, r.x, r.y, r.w, r.h, pos.x, pos.y, r.w, r.h);
+      ctx.drawImage(src, r.x, r.y, r.w, r.h, pos.x, pos.y, r.w, pos.h);
     }
   }
 
@@ -1201,13 +1272,17 @@ function autoDetectSprites() {
       const start = rowOff + x;
       if (visited[start] || bgMask[start] === 1) continue;
       let minX = x, maxX = x, minY = y, maxY = y, head = 0, tail = 0, pxCount = 0, redPx = 0;
+      const firstR = imgData[start * 4], firstG = imgData[start * 4 + 1], firstB = imgData[start * 4 + 2];
+      let isFlat = true;
       visited[start] = 1; queue[tail++] = start;
       while (head < tail) {
         const idx = queue[head++];
         const cx = idx % w, cy = (idx / w) | 0;
         pxCount++;
         const p = idx * 4;
-        if (imgData[p] > 140 && imgData[p] > imgData[p + 1] * 2.1 && imgData[p] > imgData[p + 2] * 2.1) redPx++;
+        const r = imgData[p], g = imgData[p + 1], b = imgData[p + 2];
+        if (isFlat && (r !== firstR || g !== firstG || b !== firstB)) isFlat = false;
+        if (r > 140 && r > g * 2.1 && r > b * 2.1) redPx++;
         if (cx < minX) minX = cx; if (cx > maxX) maxX = cx;
         if (cy < minY) minY = cy; if (cy > maxY) maxY = cy;
         for (let dy = -1; dy <= 1; dy++) {
@@ -1222,6 +1297,8 @@ function autoDetectSprites() {
         }
       }
       const bw = maxX - minX + 1, bh = maxY - minY + 1;
+      // Ignore solid flat #000000 empty padding cells
+      if (isFlat && firstR <= 4 && firstG <= 4 && firstB <= 4 && pxCount > 200) continue;
       if (pxCount >= 20 && (bw >= 6 || bh >= 6)) {
         rawBoxes.push({ x: minX, y: minY, w: bw, h: bh, pxCount, redRatio: redPx / pxCount, offX: 0, offY: 0, hit: false, damage: 15 });
       }
@@ -1246,9 +1323,10 @@ function autoDetectSprites() {
 }
 
 function mergeNearbyLimbs(boxes) {
-  let changed = true, list = boxes.map(b => ({ ...b }));
-  while (changed) {
+  let changed = true, list = boxes.map(b => ({ ...b })), passes = 0;
+  while (changed && passes++ < 12) {
     changed = false;
+    list.sort((a, b) => a.x - b.x);
     const used = new Uint8Array(list.length), next = [];
     for (let i = 0; i < list.length; i++) {
       if (used[i]) continue;
@@ -1256,16 +1334,22 @@ function mergeNearbyLimbs(boxes) {
       for (let j = i + 1; j < list.length; j++) {
         if (used[j]) continue;
         const b = list[j];
+        if (b.x > a.x + a.w + 8) break;
+
         const gx = Math.max(0, Math.max(a.x, b.x) - Math.min(a.x + a.w, b.x + b.w));
         const gy = Math.max(0, Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h));
+        if (gy > 8) continue;
+
         const smallText = (a.h < 22 && b.h < 22 && a.x < 95 && b.x < 95 && gx <= 8 && gy <= 4);
-        const smallFragment = (Math.min(a.pxCount, b.pxCount) < 260) || (Math.min(a.w, b.w) < 26 && Math.min(a.h, b.h) < 26);
+        const smallFragment = (Math.min(a.pxCount, b.pxCount) < 220) || (Math.min(a.w, b.w) < 22 && Math.min(a.h, b.h) < 22);
         const overlapX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
-        const sameVerticalColumn = overlapX > Math.min(a.w, b.w) * 0.35 && gy <= 4 && (Math.max(a.x + a.w, b.x + b.w) - Math.min(a.x, b.x) < Math.max(a.w, b.w) * 1.25);
-        const sameBody = (smallFragment && gx <= 4 && gy <= 6 && (Math.max(a.x + a.w, b.x + b.w) - Math.min(a.x, b.x) < Math.max(a.w, b.w) * 1.5 + 16)) || sameVerticalColumn;
+        const sameVerticalColumn = smallFragment && overlapX > Math.min(a.w, b.w) * 0.35 && gy <= 4;
+        const nw = Math.max(a.x + a.w, b.x + b.w) - Math.min(a.x, b.x);
+        const nh = Math.max(a.y + a.h, b.y + b.h) - Math.min(a.y, b.y);
+        const sameBody = (smallFragment && gx <= 3 && gy <= 4 && nw < Math.max(a.w, b.w) * 1.45 + 16 && nh < Math.max(a.h, b.h) * 1.45 + 16) || sameVerticalColumn;
+
         if (smallText || sameBody) {
           const nx = Math.min(a.x, b.x), ny = Math.min(a.y, b.y);
-          const nw = Math.max(a.x + a.w, b.x + b.w) - nx, nh = Math.max(a.y + a.h, b.y + b.h) - ny;
           const tot = a.pxCount + b.pxCount;
           a = { x: nx, y: ny, w: nw, h: nh, pxCount: tot, redRatio: (a.redRatio * a.pxCount + b.redRatio * b.pxCount) / tot, offX: 0, offY: 0, hit: false, damage: 15 };
           used[j] = 1; changed = true;
@@ -1288,7 +1372,8 @@ function clusterIntoRowsAndSections(labels = []) {
     for (let i = rows.length - 1; i >= 0; i--) {
       const r = rows[i];
       const ov = Math.min(r.maxY, bBot) - Math.max(r.minY, bTop);
-      if (ov > Math.min(b.h, r.maxY - r.minY) * 0.25 || Math.abs(bMid - (r.minY + r.maxY) / 2) < 22) { target = r; break; }
+      const minH = Math.min(b.h, r.maxY - r.minY);
+      if (ov > minH * 0.25 || Math.abs(bMid - (r.minY + r.maxY) / 2) < Math.min(12, minH * 0.4)) { target = r; break; }
     }
     if (target) { target.boxes.push(b); target.minY = Math.min(target.minY, bTop); target.maxY = Math.max(target.maxY, bBot); }
     else rows.push({ boxes: [b], minY: bTop, maxY: bBot });
@@ -1326,11 +1411,14 @@ function smartAutoFillAll() {
   assignedSprites = {};
 
   const flat = detectedSections.flat();
-  const stanceMeta = flat.find(m => m.boxes.length >= 3 && m.avgRed < 0.35) || flat[0];
+  const nonRedRows = flat.filter(m => m.boxes.length >= 2 && m.avgRed <= 0.35).length;
+  const skipRedRows = nonRedRows >= Math.max(2, flat.length * 0.35);
+
+  const stanceMeta = flat.find(m => m.boxes.length >= 3 && (!skipRedRows || m.avgRed <= 0.35)) || flat[0];
   const refH = stanceMeta ? stanceMeta.avgH : 90;
 
   const charSections = detectedSections
-    .map(sec => sec.filter(rm => !(rm.avgRed > 0.35 || (rm.avgH < refH * 0.42 && rm.wideCount === 0))))
+    .map(sec => sec.filter(rm => !((skipRedRows && rm.avgRed > 0.35) || (rm.avgH < refH * 0.42 && rm.wideCount === 0))))
     .filter(sec => sec.length > 0);
 
   if (charSections.length >= 4) {
@@ -1546,9 +1634,11 @@ function setupSheetEvents() {
       const px = Math.floor(wx), py = Math.floor(wy);
       if (px >= 0 && px < baseSheetCanvas.width && py >= 0 && py < baseSheetCanvas.height) {
         const p = baseSheetCtx.getImageData(px, py, 1, 1).data;
+        hasPrimaryChroma = true;
         customChroma = { r: p[0], g: p[1], b: p[2] };
         document.getElementById("colChroma").value = "#" + ((1 << 24) + (p[0] << 16) + (p[1] << 8) + p[2]).toString(16).slice(1);
         document.getElementById("lblChromaInfo").innerText = `RGB(${p[0]},${p[1]},${p[2]})`;
+        document.getElementById("chkRemoveChroma").checked = true;
         setCanvasTool("pan"); refreshSheetChromaClean(); autoDetectSprites();
       }
       return;
@@ -1826,6 +1916,67 @@ function loadActiveFrameDetails() {
   document.getElementById("rngFrameOffsetX").value = b.offX || 0;
   document.getElementById("chkFrameIsHit").checked = !!b.hit;
   document.getElementById("numDamage").value = b.damage || 15;
+}
+async function exportMoveGif() {
+  if (!sheetReady) return alert("Upload a spritesheet PNG first!");
+  const move = MOVES.find(m => m.id === currentMove);
+  const frames = [];
+  for (let i = 0; i < move.frames; i++) {
+    const b = assignedSprites[`${currentMove}_${i}`];
+    if (b) frames.push(b);
+  }
+  if (!frames.length) return alert(`No frames assigned to [${currentMove}]!`);
+
+  // 1. Shared bounding box around center-X / foot-baseline
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  frames.forEach(b => {
+    const x0 = (b.offX || 0) - b.w / 2;
+    const y0 = -(b.offY || 0) - b.h;
+    minX = Math.min(minX, x0); maxX = Math.max(maxX, x0 + b.w);
+    minY = Math.min(minY, y0); maxY = Math.max(maxY, y0 + b.h);
+  });
+  const cw = Math.ceil(maxX - minX), ch = Math.ceil(maxY - minY);
+
+  // 2. Load lightweight encoder (no worker needed)
+  const { GIFEncoder, quantize, applyPalette } =
+    await import("https://unpkg.com/gifenc@1.0.3/dist/gifenc.esm.js");
+
+  const tmp = document.createElement("canvas");
+  tmp.width = cw; tmp.height = ch;
+  const tctx = tmp.getContext("2d", { willReadFrequently: true });
+  tctx.imageSmoothingEnabled = false;
+
+  const gif = GIFEncoder();
+  const src = getRenderSourceCanvas();
+  const delay = Math.round(1000 / previewFps);
+
+  // 3. Draw & encode each frame
+  frames.forEach(b => {
+    tctx.clearRect(0, 0, cw, ch);
+    const dx = Math.round((b.offX || 0) - b.w / 2 - minX);
+    const dy = Math.round(-(b.offY || 0) - b.h - minY);
+    tctx.drawImage(src, b.x, b.y, b.w, b.h, dx, dy, b.w, b.h);
+
+    const { data } = tctx.getImageData(0, 0, cw, ch);
+    const palette = quantize(data, 256, { format: "rgba4444", oneBitAlpha: true });
+    const index = applyPalette(data, palette, "rgba4444");
+    const transparentIndex = palette.findIndex(c => c[3] === 0);
+
+    gif.writeFrame(index, cw, ch, {
+      palette,
+      delay,
+      dispose: 2,
+      transparent: transparentIndex >= 0,
+      transparentIndex: Math.max(0, transparentIndex)
+    });
+  });
+
+  gif.finish();
+  const blob = new Blob([gif.bytes()], { type: "image/gif" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${getCharId()}-${currentMove}.gif`;
+  a.click();
 }
 function adjustActiveFrameOffset(ax, v) {
   const b = assignedSprites[`${currentMove}_${currentSlot}`]; if (!b) return;
@@ -2133,6 +2284,11 @@ function buildPlayerLogicJS(char) {
     ? `if (isFlipped) { this.SpriteElement.style.transform = "scaleX(-" + SCALE + ") scaleY(" + SCALE + ")"; } else { this.SpriteElement.style.transform = "scaleX(" + SCALE + ") scaleY(" + SCALE + ")"; }`
     : `if (isFlipped) { this.SpriteElement.style.transform = "scaleX(" + SCALE + ") scaleY(" + SCALE + ")"; } else { this.SpriteElement.style.transform = "scaleX(-" + SCALE + ") scaleY(" + SCALE + ")"; }`;
 
+  const dim = (slot, defW, defH) => {
+    const b = assignedSprites[slot] || assignedSprites[slot.replace(/_\d+$/, "_0")];
+    return b ? `${b.w}, ${b.h}` : `${defW}, ${defH}`;
+  };
+
   return `// Character Definition for ${cap} (100% Albert Wesker Moveset & Engine Aligned)
 var create${cap} = function(user)
 {
@@ -2213,6 +2369,34 @@ var create${cap} = function(user)
         var k0 = folder + "/" + name + "-0.png";
         if (spriteLookup_.get(k0)) return k0;
         return folder + "/stance-0.png";
+    };
+
+    var makeSpriteHitBox = function(rawW, rawH, state, step, fx, fy) {
+        step = step || 35;
+        var pts = [];
+        var xMin = -Math.round(rawW * (SCALE - 1) / 2);
+        var xMax = Math.round(rawW * (SCALE + 1) / 2);
+        var yMin = 5;
+        var yMax = Math.round(rawH * SCALE) - 5;
+
+        var pushPt = function(x, y) {
+            var pt = {state: state, x: x, y: y};
+            if (fx !== undefined) pt.Fx = fx;
+            if (fy !== undefined) pt.Fy = fy;
+            pts.push(pt);
+        };
+
+        for (var x = xMin; x <= xMax; x += step) {
+            for (var y = yMin; y <= yMax; y += step) {
+                pushPt(x, y);
+            }
+            pushPt(x, yMax);
+        }
+        for (var y = yMin; y <= yMax; y += step) {
+            pushPt(xMax, y);
+        }
+        pushPt(xMax, yMax);
+        return pts;
     };
 
     var stance = player.addAnimation(MISC_FLAGS.NONE, "stance", 0, ["stance"], 0, false);
@@ -2304,7 +2488,7 @@ var create${cap} = function(user)
     p1.ButtonCount = 1; p1.Flags = ({Pose: POSE_FLAGS.STANDING});
     p1.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.STANDING, OVERRIDE_FLAGS.HPROJECTILE);
     p1.addFrame(player, 0, "", f("p1", 0), 2, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    p1.addFrame(player, 0, "", f("p1", 1), 3, {SwingSound: SWINGSOUND.LP, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.LP}, MISC_FLAGS.NONE, 0, 0, 0, 10, null, 0, 0, ATTACK_FLAGS.LIGHT, [{state: HIT_FLAGS.HIGH, x: 130, y: 190}], ATTACK_FLAGS.LIGHT, 1, 1, 10);
+    p1.addFrame(player, 0, "", f("p1", 1), 3, {SwingSound: SWINGSOUND.LP, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.LP}, MISC_FLAGS.NONE, 0, 0, 0, 10, null, 0, 0, ATTACK_FLAGS.LIGHT, makeSpriteHitBox(${dim("p1_1", 120, 120)}, HIT_FLAGS.HIGH), ATTACK_FLAGS.LIGHT, 1, 1, 10);
     p1.endBlock(); p1.addFrame(player, 0, "", f("p1", 2), 3);
 
     var p2 = player.addAnimation(POSE_FLAGS.STANDING | POSE_FLAGS.WALKING_FORWARD | POSE_FLAGS.WALKING_BACKWARD | POSE_FLAGS.ALLOW_INTERUPT_1, "medium punch", 5, [BUTTONS.MEDIUM_PUNCH]);
@@ -2312,7 +2496,7 @@ var create${cap} = function(user)
     p2.ButtonCount = 1; p2.setMediumAttack(); p2.Flags = ({Pose: POSE_FLAGS.STANDING});
     p2.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.STANDING, OVERRIDE_FLAGS.AIRBORNE);
     p2.addFrame(player, 0, "", f("p2", 0), 3, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    p2.addFrame(player, 0, "", f("p2", 1), 3, {SwingSound: SWINGSOUND.MP, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.MP}, MISC_FLAGS.NONE, 0, 0, 0, 15, null, 0, 0, ATTACK_FLAGS.MEDIUM, [{state: HIT_FLAGS.HIGH, x: 140, y: 195}], ATTACK_FLAGS.MEDIUM, 1, 1, 15);
+    p2.addFrame(player, 0, "", f("p2", 1), 3, {SwingSound: SWINGSOUND.MP, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.MP}, MISC_FLAGS.NONE, 0, 0, 0, 15, null, 0, 0, ATTACK_FLAGS.MEDIUM, makeSpriteHitBox(${dim("p2_1", 120, 120)}, HIT_FLAGS.HIGH), ATTACK_FLAGS.MEDIUM, 1, 1, 15);
     p2.endBlock(); p2.addFrame(player, 0, "", f("p2", 2), 4);
 
     var p3 = player.addAnimation(POSE_FLAGS.STANDING | POSE_FLAGS.WALKING_FORWARD | POSE_FLAGS.WALKING_BACKWARD | POSE_FLAGS.ALLOW_INTERUPT_1, "hard punch", 5, [BUTTONS.HARD_PUNCH]);
@@ -2320,7 +2504,7 @@ var create${cap} = function(user)
     p3.ButtonCount = 1; p3.setHardAttack(); p3.Flags = ({Pose: POSE_FLAGS.STANDING});
     p3.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.STANDING, OVERRIDE_FLAGS.HPROJECTILE);
     p3.addFrame(player, 0, "", f("p3", 0), 3, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    p3.addFrame(player, 0, "", f("p3", 1), 4, {SwingSound: SWINGSOUND.HP, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.HP}, MISC_FLAGS.NONE, 0, 0, 0, 25, null, 0, 0, ATTACK_FLAGS.HARD, [{state: HIT_FLAGS.HIGH, x: 155, y: 200}], ATTACK_FLAGS.HARD, 1, 1, 20);
+    p3.addFrame(player, 0, "", f("p3", 1), 4, {SwingSound: SWINGSOUND.HP, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.HP}, MISC_FLAGS.NONE, 0, 0, 0, 25, null, 0, 0, ATTACK_FLAGS.HARD, makeSpriteHitBox(${dim("p3_1", 120, 120)}, HIT_FLAGS.HIGH), ATTACK_FLAGS.HARD, 1, 1, 20);
     p3.endBlock(); p3.addFrame(player, 0, "", f("p3", 2), 5);
 
     var k1 = player.addAnimation(POSE_FLAGS.STANDING | POSE_FLAGS.WALKING_FORWARD | POSE_FLAGS.WALKING_BACKWARD | POSE_FLAGS.ALLOW_INTERUPT_1, "light kick", 5, [BUTTONS.LIGHT_KICK]);
@@ -2328,7 +2512,7 @@ var create${cap} = function(user)
     k1.ButtonCount = 1; k1.Flags = ({Pose: POSE_FLAGS.STANDING});
     k1.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.STANDING);
     k1.addFrame(player, 0, "", f("k1", 0), 2, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    k1.addFrame(player, 0, "", f("k1", 1), 3, {SwingSound: SWINGSOUND.LK, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.LK}, MISC_FLAGS.NONE, 0, 0, 0, 10, null, 0, 0, ATTACK_FLAGS.LIGHT, [{state: HIT_FLAGS.LOW, x: 130, y: 130}], ATTACK_FLAGS.LIGHT, 1, 1, 10);
+    k1.addFrame(player, 0, "", f("k1", 1), 3, {SwingSound: SWINGSOUND.LK, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.LK}, MISC_FLAGS.NONE, 0, 0, 0, 10, null, 0, 0, ATTACK_FLAGS.LIGHT, makeSpriteHitBox(${dim("k1_1", 120, 120)}, HIT_FLAGS.LOW), ATTACK_FLAGS.LIGHT, 1, 1, 10);
     k1.endBlock(); k1.addFrame(player, 0, "", f("k1", 2), 3);
 
     var k2 = player.addAnimation(POSE_FLAGS.STANDING | POSE_FLAGS.WALKING_FORWARD | POSE_FLAGS.WALKING_BACKWARD | POSE_FLAGS.ALLOW_INTERUPT_1, "medium kick", 5, [BUTTONS.MEDIUM_KICK]);
@@ -2336,7 +2520,7 @@ var create${cap} = function(user)
     k2.ButtonCount = 1; k2.setMediumAttack(); k2.Flags = ({Pose: POSE_FLAGS.STANDING});
     k2.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.STANDING, OVERRIDE_FLAGS.AIRBORNE);
     k2.addFrame(player, 0, "", f("k2", 0), 3, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    k2.addFrame(player, 0, "", f("k2", 1), 4, {SwingSound: SWINGSOUND.MK, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.MK}, MISC_FLAGS.NONE, 0, 0, 0, 15, null, 0, 0, ATTACK_FLAGS.MEDIUM, [{state: HIT_FLAGS.HIGH, x: 145, y: 155}], ATTACK_FLAGS.MEDIUM, 1, 1, 15);
+    k2.addFrame(player, 0, "", f("k2", 1), 4, {SwingSound: SWINGSOUND.MK, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.MK}, MISC_FLAGS.NONE, 0, 0, 0, 15, null, 0, 0, ATTACK_FLAGS.MEDIUM, makeSpriteHitBox(${dim("k2_1", 120, 120)}, HIT_FLAGS.HIGH), ATTACK_FLAGS.MEDIUM, 1, 1, 15);
     k2.endBlock(); k2.addFrame(player, 0, "", f("k2", 2), 4);
 
     var k3 = player.addAnimation(POSE_FLAGS.STANDING | POSE_FLAGS.WALKING_FORWARD | POSE_FLAGS.WALKING_BACKWARD | POSE_FLAGS.ALLOW_INTERUPT_1, "hard kick", 5, [BUTTONS.HARD_KICK]);
@@ -2344,7 +2528,7 @@ var create${cap} = function(user)
     k3.ButtonCount = 1; k3.setHardAttack(); k3.Flags = ({Pose: POSE_FLAGS.STANDING});
     k3.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.STANDING);
     k3.addFrame(player, 0, "", f("k3", 0), 3, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    k3.addFrame(player, 0, "", f("k3", 1), 4, {SwingSound: SWINGSOUND.HK, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.HK}, MISC_FLAGS.NONE, 0, 0, 0, 25, null, 0, 0, ATTACK_FLAGS.HARD, [{state: HIT_FLAGS.HIGH, x: 160, y: 170}], ATTACK_FLAGS.HARD, 1, 1, 20);
+    k3.addFrame(player, 0, "", f("k3", 1), 4, {SwingSound: SWINGSOUND.HK, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.HK}, MISC_FLAGS.NONE, 0, 0, 0, 25, null, 0, 0, ATTACK_FLAGS.HARD, makeSpriteHitBox(${dim("k3_1", 120, 120)}, HIT_FLAGS.HIGH), ATTACK_FLAGS.HARD, 1, 1, 20);
     k3.endBlock(); k3.addFrame(player, 0, "", f("k3", 2), 5);
 
     var crouch_p1 = player.addAnimation(POSE_FLAGS.CROUCHING | POSE_FLAGS.ALLOW_INTERUPT_1, "crouch p1", 5, [BUTTONS.CROUCH, BUTTONS.LIGHT_PUNCH], 110);
@@ -2352,7 +2536,7 @@ var create${cap} = function(user)
     crouch_p1.ButtonCount = 2; crouch_p1.Flags = ({Pose: POSE_FLAGS.CROUCHING});
     crouch_p1.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.CROUCHING, OVERRIDE_FLAGS.STANDING);
     crouch_p1.addFrame(player, 0, "", f("c-p1", 0), 2, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    crouch_p1.addFrame(player, 0, "", f("c-p1", 1), 3, {SwingSound: SWINGSOUND.LP, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.LP}, MISC_FLAGS.NONE, 0, 0, 0, 10, null, 0, 0, ATTACK_FLAGS.LIGHT | ATTACK_FLAGS.HITS_LOW, [{state: HIT_FLAGS.LOW, x: 125, y: 100}], ATTACK_FLAGS.LIGHT, 1, 0, 10);
+    crouch_p1.addFrame(player, 0, "", f("c-p1", 1), 3, {SwingSound: SWINGSOUND.LP, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.LP}, MISC_FLAGS.NONE, 0, 0, 0, 10, null, 0, 0, ATTACK_FLAGS.LIGHT | ATTACK_FLAGS.HITS_LOW, makeSpriteHitBox(${dim("c-p1_1", 120, 90)}, HIT_FLAGS.LOW), ATTACK_FLAGS.LIGHT, 1, 0, 10);
     crouch_p1.endBlock(); crouch_p1.addFrame(player, 0, "", f("c-p1", 2), 3); crouch_p1.chain(crouch, 2);
 
     var crouch_p2 = player.addAnimation(POSE_FLAGS.CROUCHING | POSE_FLAGS.ALLOW_INTERUPT_1, "crouch p2", 5, [BUTTONS.CROUCH, BUTTONS.MEDIUM_PUNCH], 110);
@@ -2360,7 +2544,7 @@ var create${cap} = function(user)
     crouch_p2.ButtonCount = 2; crouch_p2.setMediumAttack(); crouch_p2.Flags = ({Pose: POSE_FLAGS.CROUCHING});
     crouch_p2.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.CROUCHING, OVERRIDE_FLAGS.STANDING);
     crouch_p2.addFrame(player, 0, "", f("c-p2", 0), 2, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    crouch_p2.addFrame(player, 0, "", f("c-p2", 1), 3, {SwingSound: SWINGSOUND.MP, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.MP}, MISC_FLAGS.NONE, 0, 0, 0, 15, null, 0, 0, ATTACK_FLAGS.MEDIUM | ATTACK_FLAGS.HITS_LOW, [{state: HIT_FLAGS.LOW, x: 135, y: 105}], ATTACK_FLAGS.MEDIUM, 1, 0, 15);
+    crouch_p2.addFrame(player, 0, "", f("c-p2", 1), 3, {SwingSound: SWINGSOUND.MP, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.MP}, MISC_FLAGS.NONE, 0, 0, 0, 15, null, 0, 0, ATTACK_FLAGS.MEDIUM | ATTACK_FLAGS.HITS_LOW, makeSpriteHitBox(${dim("c-p2_1", 120, 90)}, HIT_FLAGS.LOW), ATTACK_FLAGS.MEDIUM, 1, 0, 15);
     crouch_p2.endBlock(); crouch_p2.addFrame(player, 0, "", f("c-p2", 2), 4); crouch_p2.chain(crouch, 2);
 
     var crouch_p3 = player.addAnimation(POSE_FLAGS.CROUCHING | POSE_FLAGS.ALLOW_INTERUPT_1, "crouch p3", 5, [BUTTONS.CROUCH, BUTTONS.HARD_PUNCH], 110);
@@ -2368,7 +2552,7 @@ var create${cap} = function(user)
     crouch_p3.ButtonCount = 2; crouch_p3.setHardAttack(); crouch_p3.Flags = ({Pose: POSE_FLAGS.CROUCHING});
     crouch_p3.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.CROUCHING, OVERRIDE_FLAGS.STANDING | OVERRIDE_FLAGS.AIRBORNE);
     crouch_p3.addFrame(player, 0, "", f("c-p3", 0), 3, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    crouch_p3.addFrame(player, 0, "", f("c-p3", 1), 4, {SwingSound: SWINGSOUND.HP, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.HP}, MISC_FLAGS.NONE, 0, 0, 0, 25, null, 0, 0, ATTACK_FLAGS.HARD | ATTACK_FLAGS.HITS_LOW, [{state: HIT_FLAGS.HIGH, x: 145, y: 165}], ATTACK_FLAGS.HARD, 1, 0, 20);
+    crouch_p3.addFrame(player, 0, "", f("c-p3", 1), 4, {SwingSound: SWINGSOUND.HP, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.HP}, MISC_FLAGS.NONE, 0, 0, 0, 25, null, 0, 0, ATTACK_FLAGS.HARD | ATTACK_FLAGS.HITS_LOW, makeSpriteHitBox(${dim("c-p3_1", 120, 110)}, HIT_FLAGS.HIGH), ATTACK_FLAGS.HARD, 1, 0, 20);
     crouch_p3.endBlock(); crouch_p3.addFrame(player, 0, "", f("c-p3", 2), 5); crouch_p3.chain(crouch, 2);
 
     var crouch_k1 = player.addAnimation(POSE_FLAGS.CROUCHING | POSE_FLAGS.ALLOW_INTERUPT_1, "crouch k1", 5, [BUTTONS.CROUCH, BUTTONS.LIGHT_KICK], 110);
@@ -2376,7 +2560,7 @@ var create${cap} = function(user)
     crouch_k1.ButtonCount = 2; crouch_k1.Flags = ({Pose: POSE_FLAGS.CROUCHING});
     crouch_k1.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.CROUCHING, OVERRIDE_FLAGS.STANDING);
     crouch_k1.addFrame(player, 0, "", f("c-k1", 0), 2, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    crouch_k1.addFrame(player, 0, "", f("c-k1", 1), 3, {SwingSound: SWINGSOUND.LK, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.LK}, MISC_FLAGS.NONE, 0, 0, 0, 10, null, 0, 0, ATTACK_FLAGS.LIGHT | ATTACK_FLAGS.HITS_LOW, [{state: HIT_FLAGS.LOW, x: 130, y: 40}], ATTACK_FLAGS.LIGHT, 1, 0, 10);
+    crouch_k1.addFrame(player, 0, "", f("c-k1", 1), 3, {SwingSound: SWINGSOUND.LK, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.LK}, MISC_FLAGS.NONE, 0, 0, 0, 10, null, 0, 0, ATTACK_FLAGS.LIGHT | ATTACK_FLAGS.HITS_LOW, makeSpriteHitBox(${dim("c-k1_1", 120, 90)}, HIT_FLAGS.LOW), ATTACK_FLAGS.LIGHT, 1, 0, 10);
     crouch_k1.endBlock(); crouch_k1.addFrame(player, 0, "", f("c-k1", 2), 3); crouch_k1.chain(crouch, 2);
 
     var crouch_k2 = player.addAnimation(POSE_FLAGS.CROUCHING | POSE_FLAGS.ALLOW_INTERUPT_1, "crouch k2", 5, [BUTTONS.CROUCH, BUTTONS.MEDIUM_KICK], 110);
@@ -2384,7 +2568,7 @@ var create${cap} = function(user)
     crouch_k2.ButtonCount = 2; crouch_k2.setMediumAttack(); crouch_k2.Flags = ({Pose: POSE_FLAGS.CROUCHING});
     crouch_k2.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.CROUCHING, OVERRIDE_FLAGS.STANDING);
     crouch_k2.addFrame(player, 0, "", f("c-k2", 0), 2, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    crouch_k2.addFrame(player, 0, "", f("c-k2", 1), 4, {SwingSound: SWINGSOUND.MK, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.MK}, MISC_FLAGS.NONE, 0, 0, 0, 15, null, 0, 0, ATTACK_FLAGS.MEDIUM | ATTACK_FLAGS.HITS_LOW, [{state: HIT_FLAGS.LOW, x: 145, y: 40}], ATTACK_FLAGS.MEDIUM, 1, 0, 15);
+    crouch_k2.addFrame(player, 0, "", f("c-k2", 1), 4, {SwingSound: SWINGSOUND.MK, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.MK}, MISC_FLAGS.NONE, 0, 0, 0, 15, null, 0, 0, ATTACK_FLAGS.MEDIUM | ATTACK_FLAGS.HITS_LOW, makeSpriteHitBox(${dim("c-k2_1", 120, 90)}, HIT_FLAGS.LOW), ATTACK_FLAGS.MEDIUM, 1, 0, 15);
     crouch_k2.endBlock(); crouch_k2.addFrame(player, 0, "", f("c-k2", 2), 4); crouch_k2.chain(crouch, 2);
 
     var crouch_k3 = player.addAnimation(POSE_FLAGS.CROUCHING | POSE_FLAGS.ALLOW_INTERUPT_1, "crouch k3", 5, [BUTTONS.CROUCH, BUTTONS.HARD_KICK], 110);
@@ -2392,7 +2576,7 @@ var create${cap} = function(user)
     crouch_k3.ButtonCount = 2; crouch_k3.setHardAttack(); crouch_k3.Flags = ({Pose: POSE_FLAGS.CROUCHING});
     crouch_k3.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.CROUCHING, OVERRIDE_FLAGS.STANDING);
     crouch_k3.addFrame(player, 0, "", f("c-k3", 0), 3, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    crouch_k3.addFrame(player, 0, "", f("c-k3", 1), 4, {SwingSound: SWINGSOUND.HK, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.HK}, MISC_FLAGS.NONE, 0, 0, 0, 20, null, 0, 0, ATTACK_FLAGS.HARD | ATTACK_FLAGS.HITS_LOW | ATTACK_FLAGS.TRIP, [{state: HIT_FLAGS.LOW, x: 160, y: 35}], ATTACK_FLAGS.HARD, 1, 1, 20, 0, CONSTANTS.TRIP_SLIDEFACTOR);
+    crouch_k3.addFrame(player, 0, "", f("c-k3", 1), 4, {SwingSound: SWINGSOUND.HK, Combat: COMBAT_FLAGS.ATTACK, Pose: POSE_FLAGS.ALLOW_INTERUPT_1, HitSound: HITSOUND.HK}, MISC_FLAGS.NONE, 0, 0, 0, 20, null, 0, 0, ATTACK_FLAGS.HARD | ATTACK_FLAGS.HITS_LOW | ATTACK_FLAGS.TRIP, makeSpriteHitBox(${dim("c-k3_1", 120, 90)}, HIT_FLAGS.LOW), ATTACK_FLAGS.HARD, 1, 1, 20, 0, CONSTANTS.TRIP_SLIDEFACTOR);
     crouch_k3.endBlock(); crouch_k3.addFrame(player, 0, "", f("c-k3", 2), 5); crouch_k3.chain(crouch, 2);
 
     var airKnockBackX = 1;
@@ -2400,42 +2584,42 @@ var create${cap} = function(user)
     jump_p1.ButtonSequence.push([{Button: BUTTONS.LIGHT_PUNCH, State: BUTTON_STATE.PRESSED, MaxNbFrames: CONSTANTS.ATTACKBUTTON_FRAMES}]);
     jump_p1.ButtonCount = 1; jump_p1.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.AIRBORNE, OVERRIDE_FLAGS.NULL);
     jump_p1.addFrame(player, 0, "", f("jump-p1", 0), 3, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    jump_p1.addFrame(player, 0, "", f("jump-p1", 1), 12, {SwingSound: SWINGSOUND.LP, Combat: COMBAT_FLAGS.ATTACK, HitSound: HITSOUND.LP}, MISC_FLAGS.NONE, 0, 0, 0, 10, null, 0, 0, ATTACK_FLAGS.HITS_HIGH | ATTACK_FLAGS.LIGHT, [{state: HIT_FLAGS.LOW, x: 140, y: 90, Fx: airKnockBackX, Fy: 0}], ATTACK_FLAGS.LIGHT, 1, 1, 10);
+    jump_p1.addFrame(player, 0, "", f("jump-p1", 1), 12, {SwingSound: SWINGSOUND.LP, Combat: COMBAT_FLAGS.ATTACK, HitSound: HITSOUND.LP}, MISC_FLAGS.NONE, 0, 0, 0, 10, null, 0, 0, ATTACK_FLAGS.HITS_HIGH | ATTACK_FLAGS.LIGHT, makeSpriteHitBox(${dim("jump-p1_1", 120, 120)}, HIT_FLAGS.LOW, 35, airKnockBackX, 0), ATTACK_FLAGS.LIGHT, 1, 1, 10);
     jump_p1.endBlock(); jump_p1.addFrame(player, 0, "", f("jump", 1), CONSTANTS.FRAME_MAX); jump_p1.chain(jump_land);
 
     var jump_p2 = player.addAnimation(POSE_FLAGS.AIRBORNE | POSE_FLAGS.AIRBORNE_FB, "jump p2", 5, [BUTTONS.MEDIUM_PUNCH], 0, true, true);
     jump_p2.ButtonSequence.push([{Button: BUTTONS.MEDIUM_PUNCH, State: BUTTON_STATE.PRESSED, MaxNbFrames: CONSTANTS.ATTACKBUTTON_FRAMES}]);
     jump_p2.ButtonCount = 1; jump_p2.setMediumAttack(); jump_p2.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.AIRBORNE, OVERRIDE_FLAGS.NULL);
     jump_p2.addFrame(player, 0, "", f("jump-p2", 0), 3, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    jump_p2.addFrame(player, 0, "", f("jump-p2", 1), 12, {SwingSound: SWINGSOUND.MP, Combat: COMBAT_FLAGS.ATTACK, HitSound: HITSOUND.MP}, MISC_FLAGS.NONE, 0, 0, 0, 15, null, 0, 0, ATTACK_FLAGS.HITS_HIGH | ATTACK_FLAGS.MEDIUM, [{state: HIT_FLAGS.LOW, x: 150, y: 100, Fx: airKnockBackX, Fy: 0}], ATTACK_FLAGS.MEDIUM, 1, 1, 15);
+    jump_p2.addFrame(player, 0, "", f("jump-p2", 1), 12, {SwingSound: SWINGSOUND.MP, Combat: COMBAT_FLAGS.ATTACK, HitSound: HITSOUND.MP}, MISC_FLAGS.NONE, 0, 0, 0, 15, null, 0, 0, ATTACK_FLAGS.HITS_HIGH | ATTACK_FLAGS.MEDIUM, makeSpriteHitBox(${dim("jump-p2_1", 120, 120)}, HIT_FLAGS.LOW, 35, airKnockBackX, 0), ATTACK_FLAGS.MEDIUM, 1, 1, 15);
     jump_p2.endBlock(); jump_p2.addFrame(player, 0, "", f("jump", 1), CONSTANTS.FRAME_MAX); jump_p2.chain(jump_land);
 
     var jump_p3 = player.addAnimation(POSE_FLAGS.AIRBORNE | POSE_FLAGS.AIRBORNE_FB, "jump p3", 5, [BUTTONS.HARD_PUNCH], 0, true, true);
     jump_p3.ButtonSequence.push([{Button: BUTTONS.HARD_PUNCH, State: BUTTON_STATE.PRESSED, MaxNbFrames: CONSTANTS.ATTACKBUTTON_FRAMES}]);
     jump_p3.ButtonCount = 1; jump_p3.setHardAttack(); jump_p3.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.AIRBORNE, OVERRIDE_FLAGS.NULL);
     jump_p3.addFrame(player, 0, "", f("jump-p3", 0), 3, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    jump_p3.addFrame(player, 0, "", f("jump-p3", 1), 14, {SwingSound: SWINGSOUND.HP, Combat: COMBAT_FLAGS.ATTACK, HitSound: HITSOUND.HP}, MISC_FLAGS.NONE, 0, 0, 0, 20, null, 0, 0, ATTACK_FLAGS.HITS_HIGH | ATTACK_FLAGS.HARD, [{state: HIT_FLAGS.LOW, x: 170, y: 80, Fx: airKnockBackX, Fy: 0}], ATTACK_FLAGS.HARD, 1, 1, 20);
+    jump_p3.addFrame(player, 0, "", f("jump-p3", 1), 14, {SwingSound: SWINGSOUND.HP, Combat: COMBAT_FLAGS.ATTACK, HitSound: HITSOUND.HP}, MISC_FLAGS.NONE, 0, 0, 0, 20, null, 0, 0, ATTACK_FLAGS.HITS_HIGH | ATTACK_FLAGS.HARD, makeSpriteHitBox(${dim("jump-p3_1", 120, 120)}, HIT_FLAGS.LOW, 35, airKnockBackX, 0), ATTACK_FLAGS.HARD, 1, 1, 20);
     jump_p3.endBlock(); jump_p3.addFrame(player, 0, "", f("jump", 1), CONSTANTS.FRAME_MAX); jump_p3.chain(jump_land);
 
     var jump_k1 = player.addAnimation(POSE_FLAGS.AIRBORNE | POSE_FLAGS.AIRBORNE_FB, "jump k1", 5, [BUTTONS.LIGHT_KICK], 0, true, true);
     jump_k1.ButtonSequence.push([{Button: BUTTONS.LIGHT_KICK, State: BUTTON_STATE.PRESSED, MaxNbFrames: CONSTANTS.ATTACKBUTTON_FRAMES}]);
     jump_k1.ButtonCount = 1; jump_k1.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.AIRBORNE, OVERRIDE_FLAGS.NULL);
     jump_k1.addFrame(player, 0, "", f("jump-k1", 0), 3, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    jump_k1.addFrame(player, 0, "", f("jump-k1", 1), 12, {SwingSound: SWINGSOUND.LK, Combat: COMBAT_FLAGS.ATTACK, HitSound: HITSOUND.LK}, MISC_FLAGS.NONE, 0, 0, 0, 10, null, 0, 0, ATTACK_FLAGS.HITS_HIGH | ATTACK_FLAGS.LIGHT, [{state: HIT_FLAGS.LOW, x: 140, y: 50, Fx: airKnockBackX, Fy: 0}], ATTACK_FLAGS.LIGHT, 1, 1, 10);
+    jump_k1.addFrame(player, 0, "", f("jump-k1", 1), 12, {SwingSound: SWINGSOUND.LK, Combat: COMBAT_FLAGS.ATTACK, HitSound: HITSOUND.LK}, MISC_FLAGS.NONE, 0, 0, 0, 10, null, 0, 0, ATTACK_FLAGS.HITS_HIGH | ATTACK_FLAGS.LIGHT, makeSpriteHitBox(${dim("jump-k1_1", 120, 120)}, HIT_FLAGS.LOW, 35, airKnockBackX, 0), ATTACK_FLAGS.LIGHT, 1, 1, 10);
     jump_k1.endBlock(); jump_k1.addFrame(player, 0, "", f("jump", 1), CONSTANTS.FRAME_MAX); jump_k1.chain(jump_land);
 
     var jump_k2 = player.addAnimation(POSE_FLAGS.AIRBORNE | POSE_FLAGS.AIRBORNE_FB, "jump k2", 5, [BUTTONS.MEDIUM_KICK], 0, true, true);
     jump_k2.ButtonSequence.push([{Button: BUTTONS.MEDIUM_KICK, State: BUTTON_STATE.PRESSED, MaxNbFrames: CONSTANTS.ATTACKBUTTON_FRAMES}]);
     jump_k2.ButtonCount = 1; jump_k2.setMediumAttack(); jump_k2.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.AIRBORNE, OVERRIDE_FLAGS.NULL);
     jump_k2.addFrame(player, 0, "", f("jump-k2", 0), 3, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    jump_k2.addFrame(player, 0, "", f("jump-k2", 1), 12, {SwingSound: SWINGSOUND.MK, Combat: COMBAT_FLAGS.ATTACK, HitSound: HITSOUND.MK}, MISC_FLAGS.NONE, 0, 0, 0, 15, null, 0, 0, ATTACK_FLAGS.HITS_HIGH | ATTACK_FLAGS.MEDIUM, [{state: HIT_FLAGS.LOW, x: 150, y: 50, Fx: airKnockBackX, Fy: 0}], ATTACK_FLAGS.MEDIUM, 1, 1, 15);
+    jump_k2.addFrame(player, 0, "", f("jump-k2", 1), 12, {SwingSound: SWINGSOUND.MK, Combat: COMBAT_FLAGS.ATTACK, HitSound: HITSOUND.MK}, MISC_FLAGS.NONE, 0, 0, 0, 15, null, 0, 0, ATTACK_FLAGS.HITS_HIGH | ATTACK_FLAGS.MEDIUM, makeSpriteHitBox(${dim("jump-k2_1", 120, 120)}, HIT_FLAGS.LOW, 35, airKnockBackX, 0), ATTACK_FLAGS.MEDIUM, 1, 1, 15);
     jump_k2.endBlock(); jump_k2.addFrame(player, 0, "", f("jump", 1), CONSTANTS.FRAME_MAX); jump_k2.chain(jump_land);
 
     var jump_k3 = player.addAnimation(POSE_FLAGS.AIRBORNE | POSE_FLAGS.AIRBORNE_FB, "jump k3", 5, [BUTTONS.HARD_KICK], 0, true, true);
     jump_k3.ButtonSequence.push([{Button: BUTTONS.HARD_KICK, State: BUTTON_STATE.PRESSED, MaxNbFrames: CONSTANTS.ATTACKBUTTON_FRAMES}]);
     jump_k3.ButtonCount = 1; jump_k3.setHardAttack(); jump_k3.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.AIRBORNE, OVERRIDE_FLAGS.NULL);
     jump_k3.addFrame(player, 0, "", f("jump-k3", 0), 3, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE});
-    jump_k3.addFrame(player, 0, "", f("jump-k3", 1), 14, {SwingSound: SWINGSOUND.HK, Combat: COMBAT_FLAGS.ATTACK, HitSound: HITSOUND.HK}, MISC_FLAGS.NONE, 0, 0, 0, 20, null, 0, 0, ATTACK_FLAGS.HITS_HIGH | ATTACK_FLAGS.HARD, [{state: HIT_FLAGS.LOW, x: 160, y: 60, Fx: airKnockBackX, Fy: 0}], ATTACK_FLAGS.HARD, 1, 1, 20);
+    jump_k3.addFrame(player, 0, "", f("jump-k3", 1), 14, {SwingSound: SWINGSOUND.HK, Combat: COMBAT_FLAGS.ATTACK, HitSound: HITSOUND.HK}, MISC_FLAGS.NONE, 0, 0, 0, 20, null, 0, 0, ATTACK_FLAGS.HITS_HIGH | ATTACK_FLAGS.HARD, makeSpriteHitBox(${dim("jump-k3_1", 120, 120)}, HIT_FLAGS.LOW, 35, airKnockBackX, 0), ATTACK_FLAGS.HARD, 1, 1, 20);
     jump_k3.endBlock(); jump_k3.addFrame(player, 0, "", f("jump", 1), CONSTANTS.FRAME_MAX); jump_k3.chain(jump_land);
 
     var throw1 = player.addThrow(POSE_FLAGS.STANDING | POSE_FLAGS.WALKING_FORWARD | POSE_FLAGS.WALKING_BACKWARD, "throw 1", 0, [BUTTONS.FORWARD | BUTTONS.CHARGE, BUTTONS.FORWARD | BUTTONS.MEDIUM_PUNCH], CONSTANTS.MAX_PRIORITY, false, false, 0, "ShoulderThrow");
@@ -2444,7 +2628,7 @@ var create${cap} = function(user)
     throw1.OverrideFlags = new MoveOverrideFlags(OVERRIDE_FLAGS.NONE, OVERRIDE_FLAGS.ALL);
     throw1.setGrappleDistance(CONSTANTS.GRAPPLE_DISTANCE);
     throw1.setOtherPlayerAirborneFlags(AIRBORNE_FLAGS.NO);
-    throw1.addFrame(player, 0, "", f("stance", 0), 8, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE}, 0, 0, 0, 0, null, 0, 0, ATTACK_FLAGS.THROW_START, [{state: HIT_FLAGS.LOW, x: 130, y: 145}, {state: HIT_FLAGS.HIGH, x: 170, y: 185}], ATTACK_FLAGS.NONE, 1);
+    throw1.addFrame(player, 0, "", f("stance", 0), 8, MISC_FLAGS.NONE, {Player: PLAYER_FLAGS.MOBILE}, 0, 0, 0, 0, null, 0, 0, ATTACK_FLAGS.THROW_START, makeSpriteHitBox(${dim("stance_0", 120, 120)}, HIT_FLAGS.HIGH), ATTACK_FLAGS.NONE, 1);
     throw1.addFrame(player, 0, "", f("p3", 0), 8);
     throw1.addFrameWithSound(player, 1, "audio/misc/hit-hp-3.zzz", 0, "", f("p3", 1), 6);
     throw1.addFrame(player, 0, "", f("p3", 2), 20, {Combat: COMBAT_FLAGS.ATTACK}, MISC_FLAGS.NONE, -10, 0, 0, 100, null, 0, 0, ATTACK_FLAGS.THROW_EJECT, [{x: -1, y: -1, Fx: 1.5, Fy: 0.75}], ATTACK_FLAGS.NONE, 2, 1, 15);
@@ -2454,7 +2638,7 @@ var create${cap} = function(user)
     specialStrike.ButtonCount = 2; specialStrike.Flags = ({Pose: POSE_FLAGS.STANDING});
     specialStrike.IsSpecialMove = true; specialStrike.EnergyToAdd = 5;
     specialStrike.addFrame(player, 0, "", f("special-1", 0), 4, {Combat: COMBAT_FLAGS.PENDING_ATTACK}, {Player: PLAYER_FLAGS.MOBILE});
-    specialStrike.addFrame(player, 0, "", f("special-1", 1), 10, {Combat: COMBAT_FLAGS.ATTACK, HitSound: HITSOUND.HP3}, MISC_FLAGS.NONE, 0, 0, 0, 45, null, 0, 0, ATTACK_FLAGS.SPECIAL | ATTACK_FLAGS.HARD | ATTACK_FLAGS.KNOCKDOWN, [{state: HIT_FLAGS.HIGH, x: 160, y: 170}], ATTACK_FLAGS.HARD, 1, 2, 20);
+    specialStrike.addFrame(player, 0, "", f("special-1", 1), 10, {Combat: COMBAT_FLAGS.ATTACK, HitSound: HITSOUND.HP3}, MISC_FLAGS.NONE, 0, 0, 0, 45, null, 0, 0, ATTACK_FLAGS.SPECIAL | ATTACK_FLAGS.HARD | ATTACK_FLAGS.KNOCKDOWN, makeSpriteHitBox(${dim("special-1_1", 140, 120)}, HIT_FLAGS.HIGH), ATTACK_FLAGS.HARD, 1, 2, 20);
     specialStrike.endBlock(); specialStrike.addFrame(player, 0, "", f("special-1", 2), 8);
 
     var hitReact_sLL = player.addAnimation(POSE_FLAGS.STANDING, "hr_sLL", 0, ["hr_sLL"], 0, false);
