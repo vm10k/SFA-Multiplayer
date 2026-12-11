@@ -247,8 +247,7 @@
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <button class="btn btn-sec" style="flex:1;" onclick="togglePlayPreview()" id="btnPlayPause">Pause</button>
-		  <button class="btn btn-sec" style="flex:1;" onclick="togglePlayPreview()" id="btnPlayPause">Pause</button>
-<button class="btn btn-gold" onclick="exportMoveGif()" title="Save Move as GIF" style="margin-left:4px; padding:5px 8px;">GIF</button>
+          <button class="btn btn-gold" onclick="exportMoveGif()" title="Save Move as GIF" style="margin-left:4px; padding:5px 8px;">GIF</button>
           <span style="font-size:0.7rem; color:var(--text-muted); margin-left:8px;">FPS: <strong id="lblFps">8</strong></span>
           <input type="range" id="rngFps" min="2" max="24" value="8" style="width:70px; margin-left:6px;" oninput="previewFps = parseInt(this.value); document.getElementById('lblFps').innerText = this.value;">
         </div>
@@ -1297,7 +1296,6 @@ function autoDetectSprites() {
         }
       }
       const bw = maxX - minX + 1, bh = maxY - minY + 1;
-      // Ignore solid flat #000000 empty padding cells
       if (isFlat && firstR <= 4 && firstG <= 4 && firstB <= 4 && pxCount > 200) continue;
       if (pxCount >= 20 && (bw >= 6 || bh >= 6)) {
         rawBoxes.push({ x: minX, y: minY, w: bw, h: bh, pxCount, redRatio: redPx / pxCount, offX: 0, offY: 0, hit: false, damage: 15 });
@@ -1927,7 +1925,6 @@ async function exportMoveGif() {
   }
   if (!frames.length) return alert(`No frames assigned to [${currentMove}]!`);
 
-  // 1. Shared bounding box around center-X / foot-baseline
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   frames.forEach(b => {
     const x0 = (b.offX || 0) - b.w / 2;
@@ -1937,7 +1934,6 @@ async function exportMoveGif() {
   });
   const cw = Math.ceil(maxX - minX), ch = Math.ceil(maxY - minY);
 
-  // 2. Load lightweight encoder (no worker needed)
   const { GIFEncoder, quantize, applyPalette } =
     await import("https://unpkg.com/gifenc@1.0.3/dist/gifenc.esm.js");
 
@@ -1950,7 +1946,6 @@ async function exportMoveGif() {
   const src = getRenderSourceCanvas();
   const delay = Math.round(1000 / previewFps);
 
-  // 3. Draw & encode each frame
   frames.forEach(b => {
     tctx.clearRect(0, 0, cw, ch);
     const dx = Math.round((b.offX || 0) - b.w / 2 - minX);
@@ -2396,6 +2391,15 @@ var create${cap} = function(user)
             pushPt(xMax, y);
         }
         pushPt(xMax, yMax);
+
+        var idealX = Math.round(xMax * 0.72);
+        var idealY = Math.round(rawH * SCALE * (state === HIT_FLAGS.HIGH ? 0.68 : 0.42));
+        pts.sort(function(a, b) {
+            var da = (a.x - idealX) * (a.x - idealX) + (a.y - idealY) * (a.y - idealY);
+            var db = (b.x - idealX) * (b.x - idealX) + (b.y - idealY) * (b.y - idealY);
+            return da - db;
+        });
+
         return pts;
     };
 
